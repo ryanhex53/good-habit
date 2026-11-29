@@ -127,8 +127,8 @@ func (ps *petService) Get(familyID, childID int64) (*petView, int64, petPrices, 
 }
 
 // Adopt 领养：物种 → 名字 → 加锁 → 一次一只 → 家庭快照在 → 余额够 →
-// 抽品种/毛色/性格建档、扣费入队（校验顺序逐字按 brief）。
-func (ps *petService) Adopt(familyID, childID int64, species, name string) (petView, int64, int64, *APIError) {
+// 抽品种/毛色/性格建档、扣费入队（校验顺序逐字按 brief）；ua 是孩子设备 UA（账单行记录）。
+func (ps *petService) Adopt(familyID, childID int64, species, name, ua string) (petView, int64, int64, *APIError) {
 	sp, ok := pets.SpeciesByKey(species)
 	if !ok {
 		return petView{}, 0, 0, &APIError{Status: http.StatusUnprocessableEntity, Code: "bad_species", Msg: "物种只能是 chicken、duck、cat 或 dog"}
@@ -166,7 +166,7 @@ func (ps *petService) Adopt(familyID, childID int64, species, name string) (petV
 		UUID: uuid, Action: "adopt",
 		FamilyID: familyID, ChildID: childID,
 		Delta: -cost, BalanceAfter: bal,
-		Pet: st, CreatedAt: now,
+		UserAgent: ua, Pet: st, CreatedAt: now,
 	})
 	view := viewOf(*c.Pet, pets.Derive(*c.Pet, now))
 	return view, bal, -cost, nil
@@ -218,8 +218,8 @@ var actDefs = map[string]actDef{
 }
 
 // Act 照料：限流 → 加锁 → 无宠物 → 家庭快照 → Derive → 前置条件 → 余额 →
-// 动作即重锚、扣费入队（校验顺序逐字按 brief）。
-func (ps *petService) Act(familyID, childID int64, action string) (petView, int64, int64, *APIError) {
+// 动作即重锚、扣费入队（校验顺序逐字按 brief）；ua 是孩子设备 UA（账单行记录）。
+func (ps *petService) Act(familyID, childID int64, action, ua string) (petView, int64, int64, *APIError) {
 	def, ok := actDefs[action]
 	if !ok {
 		return petView{}, 0, 0, &APIError{Status: http.StatusUnprocessableEntity, Code: "bad_action", Msg: "未知照料动作"}
@@ -257,7 +257,7 @@ func (ps *petService) Act(familyID, childID int64, action string) (petView, int6
 		UUID: ledger.NewUUID(), Action: def.code,
 		FamilyID: familyID, ChildID: childID,
 		Delta: -cost, BalanceAfter: bal,
-		Pet: newState, CreatedAt: now,
+		UserAgent: ua, Pet: newState, CreatedAt: now,
 	})
 	view := viewOf(*c.Pet, pets.Derive(*c.Pet, now))
 	return view, bal, -cost, nil
@@ -355,7 +355,7 @@ func (s *server) handlePetAdopt(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &body) {
 		return
 	}
-	view, bal, delta, apiErr := s.pet.Adopt(sess.FamilyID, sess.UserID, body.Species, body.Name)
+	view, bal, delta, apiErr := s.pet.Adopt(sess.FamilyID, sess.UserID, body.Species, body.Name, requestUserAgent(r))
 	if apiErr != nil {
 		s.writeAPIErr(w, apiErr)
 		return
@@ -367,7 +367,7 @@ func (s *server) handlePetAdopt(w http.ResponseWriter, r *http.Request) {
 func (s *server) handlePetAct(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		sess, _ := SessionFrom(r)
-		view, bal, delta, apiErr := s.pet.Act(sess.FamilyID, sess.UserID, action)
+		view, bal, delta, apiErr := s.pet.Act(sess.FamilyID, sess.UserID, action, requestUserAgent(r))
 		if apiErr != nil {
 			s.writeAPIErr(w, apiErr)
 			return

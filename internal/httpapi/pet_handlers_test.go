@@ -181,8 +181,8 @@ func TestPetJourney(t *testing.T) {
 		t.Errorf("默认定价 = %+v, want {30 3 2 5}", g.Prices)
 	}
 
-	// ---- 3. 领养小鸡「小白」 ----
-	rr = doJSON(h, "POST", "/api/pet/adopt", map[string]any{"species": "chicken", "name": "  小白  "}, kc)
+	// ---- 3. 领养小鸡「小白」（带自定义 UA 头，验证账单行记录孩子设备） ----
+	rr = doJSONUA(h, "POST", "/api/pet/adopt", "pet-test-ua", map[string]any{"species": "chicken", "name": "  小白  "}, kc)
 	if rr.Code != 200 {
 		t.Fatalf("adopt = %d %s", rr.Code, rr.Body.String())
 	}
@@ -217,6 +217,13 @@ func TestPetJourney(t *testing.T) {
 		t.Errorf("领养扣费不符: balance=%d entry=%+v", a.Balance, a.Entry)
 	}
 	a3Variant := a.Pet.Variant
+	// 同步 applier 已落盘：adopt 账单行的 user_agent 应为请求头里的 UA（§4.5 孩子设备）
+	var adoptUA string
+	if err := deps.DBs.Read.QueryRow(
+		"SELECT user_agent FROM ledger WHERE kind='pet' AND pet_action='adopt'",
+	).Scan(&adoptUA); err != nil || adoptUA != "pet-test-ua" {
+		t.Errorf("adopt 账单行 UA = %q err=%v, want pet-test-ua", adoptUA, err)
+	}
 
 	// ---- 4. 冲突前置：再领养 / 满仓喂 / 全净洗 / 无病治 ----
 	rr = doJSON(h, "POST", "/api/pet/adopt", map[string]any{"species": "cat", "name": "再养"}, kc)
@@ -265,6 +272,13 @@ func TestPetJourney(t *testing.T) {
 	}
 	if a.Balance != 17 {
 		t.Errorf("喂后余额 = %d, want 17", a.Balance)
+	}
+	// 无 UA 头的请求（doJSON 默认不带）：feed 行 user_agent 落空串（NOT NULL 列允许 ''）
+	var feedUA string
+	if err := deps.DBs.Read.QueryRow(
+		"SELECT user_agent FROM ledger WHERE kind='pet' AND pet_action='feed'",
+	).Scan(&feedUA); err != nil || feedUA != "" {
+		t.Errorf("feed 账单行 UA = %q err=%v, want 空串", feedUA, err)
 	}
 	fedGrowth := a.Pet.Growth
 	rr = doJSON(h, "POST", "/api/pet/treat", nil, kc)
@@ -357,7 +371,8 @@ func TestPetJourney(t *testing.T) {
 	}
 
 	// ---- 9. 再领养猫 → 送去乐园 → 非法物种 / 非法名字 ----
-	//（brief 的余额链到此处剩 12，不够 30 的领养价——先补一笔启动资金）
+	// brief 计划漏项（controller 已认可）：余额链到此处剩 12，不够 30 的领养价，先补一笔启动资金；
+	// 各显式余额断言（步骤 2/3/6/8）保持 brief 原值不变。
 	if rr := doJSON(h, "POST", "/api/adjustments", map[string]any{
 		"childId": child.ID, "delta": int64(50), "note": "图鉴补充",
 	}, pc); rr.Code != 200 {
@@ -428,7 +443,7 @@ func TestPetJourney(t *testing.T) {
 	// ---- 12. 家庭快照缺失：直接调服务层 → 500 internal ----
 	deps2, _ := newPetDeps(t)
 	_ = deps2.Store.Child(4242) // 未加载家庭的空账户
-	_, _, _, e := newPetService(deps2).Adopt(9999, 4242, "cat", "x")
+	_, _, _, e := newPetService(deps2).Adopt(9999, 4242, "cat", "x", "")
 	if e == nil || e.Status != 500 || e.Code != "internal" {
 		t.Errorf("快照缺失 adopt = %+v, want 500 internal", e)
 	}
