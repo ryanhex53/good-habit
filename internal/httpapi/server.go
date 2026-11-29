@@ -38,6 +38,7 @@ type server struct {
 	generalLimiter *ratelimit.Limiter
 	authLimiter    *ratelimit.Limiter // /api/auth/*：每 IP 10 次/分钟
 	draw           *drawService
+	pet            *petService
 }
 
 func newServer(deps Deps) *server {
@@ -50,6 +51,7 @@ func newServer(deps Deps) *server {
 		generalLimiter: ratelimit.New(time.Minute, max),
 		authLimiter:    ratelimit.New(time.Minute, 10),
 		draw:           newDrawService(deps),
+		pet:            newPetService(deps),
 	}
 }
 
@@ -88,6 +90,15 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/draws", RequireRole("child", s.handleDraw))
 	mux.HandleFunc("POST /api/draws/{uuid}/choose", RequireRole("child", s.handleChoose))
 	mux.HandleFunc("PATCH /api/draws/{uuid}/fulfill", RequireRole("parent", s.handleFulfill))
+
+	mux.HandleFunc("GET /api/pet", RequireRole("child", s.handlePetGet))
+	mux.HandleFunc("GET /api/pet/collection", RequireRole("child", s.handlePetCollection))
+	mux.HandleFunc("POST /api/pet/adopt", RequireRole("child", s.handlePetAdopt))
+	mux.HandleFunc("POST /api/pet/feed", RequireRole("child", s.handlePetAct("feed")))
+	mux.HandleFunc("POST /api/pet/bath", RequireRole("child", s.handlePetAct("bath")))
+	mux.HandleFunc("POST /api/pet/treat", RequireRole("child", s.handlePetAct("treat")))
+	mux.HandleFunc("PATCH /api/pet", RequireRole("child", s.handlePetRename))
+	mux.HandleFunc("POST /api/pet/release", RequireRole("child", s.handlePetRelease))
 
 	mux.HandleFunc("GET /api/guide", RequireRole("child", s.handleGuide))
 	mux.HandleFunc("GET /api/wheel", RequireRole("child", s.handleWheel))
