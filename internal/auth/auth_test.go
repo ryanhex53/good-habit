@@ -76,6 +76,27 @@ func TestRegisterAndLogin(t *testing.T) {
 	}
 }
 
+func TestRegisterSeedsPetPrices(t *testing.T) {
+	svc, _, st, _ := newService(t, 10*time.Minute)
+
+	sess, err := svc.Register("dad02", "password8", "")
+	if err != nil {
+		t.Fatalf("Register: %v", err)
+	}
+	// 注册即建快照：转盘定价内置默认 5/7，宠物四项定价取 families 列默认值 30/3/2/5
+	fc := st.Family(sess.FamilyID)
+	if fc == nil {
+		t.Fatal("注册后家庭快照应已建立")
+	}
+	if fc.SingleCost != 5 || fc.DoubleCost != 7 {
+		t.Errorf("转盘定价 = %d/%d, want 5/7", fc.SingleCost, fc.DoubleCost)
+	}
+	if fc.PetAdoptCost != 30 || fc.PetFeedCost != 3 || fc.PetBathCost != 2 || fc.PetTreatCost != 5 {
+		t.Errorf("宠物定价 = %d/%d/%d/%d, want 30/3/2/5",
+			fc.PetAdoptCost, fc.PetFeedCost, fc.PetBathCost, fc.PetTreatCost)
+	}
+}
+
 func TestDuplicateUsername(t *testing.T) {
 	svc, _, _, _ := newService(t, 10*time.Minute)
 	if _, err := svc.Register("dad", "password8", ""); err != nil {

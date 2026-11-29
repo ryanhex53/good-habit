@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync"
@@ -145,12 +146,12 @@ func (a *Service) Register(username, password, familyName string) (store.Session
 	if err != nil {
 		return store.Session{}, err
 	}
-	// 新家庭立即建立内存空快照（默认定价 5/7），热路径立刻可用
-	a.Store.SetFamily(&store.FamilyConfig{
-		FamilyID:   familyID,
-		SingleCost: 5,
-		DoubleCost: 7,
-	})
+	// 新家庭立即从 DB 建立内存快照（各项定价取列默认值），热路径立刻可用
+	if err := a.Store.ReloadFamily(a.DBs, familyID); err != nil {
+		slog.Error("注册后加载家庭快照失败，退回内置默认", "err", err, "family_id", familyID)
+		a.Store.SetFamily(&store.FamilyConfig{FamilyID: familyID, SingleCost: 5, DoubleCost: 7,
+			PetAdoptCost: 30, PetFeedCost: 3, PetBathCost: 2, PetTreatCost: 5})
+	}
 	return a.establishSession(userID, familyID, "parent")
 }
 
