@@ -2,9 +2,16 @@ package httpapi
 
 import (
 	"io/fs"
+	"mime"
 	"net/http"
 	"strings"
 )
+
+// .webmanifest 不在 Go 内置 MIME 表里，能否命中全看服务器上有没有 /etc/mime.types；
+// 显式注册保证稳定返回规范类型 application/manifest+json（否则会被嗅探成 text/plain）。
+func init() {
+	_ = mime.AddExtensionType(".webmanifest", "application/manifest+json")
+}
 
 // RegisterStatic 把前端静态资源挂到 mux：
 //   - GET /assets/* → 文件服务 + 一年 immutable 缓存（文件名带内容指纹）

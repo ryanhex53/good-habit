@@ -12,9 +12,10 @@ import "testing/fstest"
 func staticHandler(t *testing.T) http.Handler {
 	t.Helper()
 	dist := fstest.MapFS{
-		"index.html":   &fstest.MapFile{Data: []byte("<!doctype html><title>good-habit</title>")},
-		"assets/a.js":  &fstest.MapFile{Data: []byte("console.log(1)")},
-		"favicon.ico":  &fstest.MapFile{Data: []byte("ico")},
+		"index.html":           &fstest.MapFile{Data: []byte("<!doctype html><title>good-habit</title>")},
+		"assets/a.js":          &fstest.MapFile{Data: []byte("console.log(1)")},
+		"favicon.ico":          &fstest.MapFile{Data: []byte("ico")},
+		"manifest.webmanifest": &fstest.MapFile{Data: []byte("{}")},
 	}
 	s := newServer(Deps{Static: dist})
 	return s.chain(s.routes())
@@ -59,6 +60,18 @@ func TestAPINotHijacked(t *testing.T) {
 	}
 	if !strings.Contains(rr.Body.String(), `"not_found"`) {
 		t.Errorf("应为 JSON 404: %q", rr.Body.String())
+	}
+}
+
+func TestManifestMimeType(t *testing.T) {
+	h := staticHandler(t)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "/manifest.webmanifest", nil))
+	if rr.Code != 200 || rr.Body.String() != "{}" {
+		t.Fatalf("GET /manifest.webmanifest = %d %q", rr.Code, rr.Body.String())
+	}
+	if ct := rr.Header().Get("Content-Type"); ct != "application/manifest+json" {
+		t.Errorf("manifest Content-Type = %q, want application/manifest+json", ct)
 	}
 }
 
