@@ -60,6 +60,14 @@ export function errMsg(e: unknown): string {
       pending_choice_exists: '先选完上一局的奖品',
       already_fulfilled: '已经发放过了',
       not_found: '内容不存在',
+      // 宠物；invalid_cost 故意不映射——转盘与宠物定价共用，让服务端的具体提示透出
+      pet_exists: '已经有一只宠物啦，先送它去宠物乐园吧',
+      no_pet: '还没有宠物，先去领养一只吧',
+      already_full: '吃饱啦，等会儿再喂',
+      already_clean: '已经很干净啦',
+      not_sick: '它很健康，不用治疗',
+      invalid_name: '名字需要 1–8 个字',
+      bad_species: '没有这种小动物',
     }
     return map[e.code] ?? e.message
   }

@@ -25,7 +25,7 @@ export interface GuideItem {
   points: number
 }
 
-export type LedgerKind = 'earn' | 'draw' | 'adjust'
+export type LedgerKind = 'earn' | 'draw' | 'adjust' | 'pet'
 
 export interface LedgerRow {
   id: number
@@ -39,6 +39,7 @@ export interface LedgerRow {
   note: string
   childName: string // 该行属于哪个孩子（家长端「全部孩子」时显示）
   device: string // 登记时家长设备的短标签（UA 解析），历史行为空串
+  petAction: string // 宠物动作 adopt/feed/bath/treat；其余 kind 为空串
 }
 
 export interface LedgerPage {
@@ -108,6 +109,7 @@ export interface OverviewChild {
   balance: number
   unfulfilled: number
   hasPending: boolean
+  pet: OverviewPet | null // null = 还没领养宠物
 }
 
 export interface OverviewInfo {
@@ -133,6 +135,130 @@ export interface EntryResp {
     kind: string
     itemTitle?: string
   }
+}
+
+// ---- 宠物养成（后端 internal/httpapi/pet_handlers.go 契约）----
+// 阈值一律由服务端推导（hunger / dirt / mood / sick），前端只消费不自行计算。
+export type PetSpeciesKey = 'chicken' | 'duck' | 'cat' | 'dog'
+export type PetVariant = 'common' | 'rare' | 'ultra'
+export type PetMood = 'sick' | 'hungry' | 'dirty' | 'happy'
+
+export interface PetView {
+  uuid: string
+  species: PetSpeciesKey
+  speciesName: string
+  breed: string
+  breedName: string
+  variant: PetVariant
+  variantName: string
+  rarity: 0 | 1 | 2
+  personality: string
+  personalityName: string
+  personalityDesc: string
+  name: string
+  growth: number
+  growthMax: number
+  stage: 0 | 1 | 2
+  stageName: string
+  satiety: number
+  cleanliness: number
+  sick: boolean
+  hunger: 0 | 1 | 2 // 0 正常 / 1 警告 / 2 严重
+  dirt: 0 | 1 | 2
+  mood: PetMood
+  adoptedAt: number
+}
+
+export interface PetPrices {
+  adopt: number
+  feed: number
+  bath: number
+  treat: number
+}
+
+export interface PetInfo {
+  pet: PetView | null
+  balance: number
+  prices: PetPrices
+}
+
+export interface PetActionResp {
+  pet: PetView
+  balance: number
+  entry: { delta: number; balanceAfter: number; kind: string }
+}
+
+export interface PetRenameResp {
+  pet: PetView
+}
+
+export interface PetReleaseResp {
+  pet: null
+  balance: number
+}
+
+export interface PetVariantEntry {
+  key: PetVariant
+  name: string
+  rarity: 0 | 1 | 2
+  discovered: boolean
+  bestStage: 0 | 1 | 2
+}
+
+export interface PetBreedEntry {
+  key: string
+  name: string
+  variants: PetVariantEntry[]
+}
+
+export interface PetSpeciesEntry {
+  key: PetSpeciesKey
+  name: string
+  breeds: PetBreedEntry[]
+}
+
+export interface PetAlbumEntry {
+  uuid: string
+  name: string
+  species: PetSpeciesKey
+  speciesName: string
+  breed: string
+  breedName: string
+  variant: PetVariant
+  variantName: string
+  rarity: 0 | 1 | 2
+  personality: string
+  personalityName: string
+  growth: number
+  stage: 0 | 1 | 2
+  stageName: string
+  adoptedAt: number
+  releasedAt: number
+}
+
+export interface PetCollection {
+  catalog: PetSpeciesEntry[]
+  album: PetAlbumEntry[]
+}
+
+export interface PetConfig {
+  adopt: number
+  feed: number
+  bath: number
+  treat: number
+}
+
+export interface OverviewPet {
+  name: string
+  species: PetSpeciesKey
+  breed: string
+  variant: PetVariant
+  variantName: string
+  rarity: 0 | 1 | 2
+  personalityName: string
+  stage: 0 | 1 | 2
+  stageName: string
+  sick: boolean
 }
 
 // fmtTime：Unix 毫秒 → "M/D HH:mm"（浏览器本地时区）。
