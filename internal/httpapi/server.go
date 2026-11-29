@@ -81,6 +81,8 @@ func (s *server) routes() *http.ServeMux {
 
 	mux.HandleFunc("GET /api/wheel-config", RequireRole("parent", s.handleWheelConfigGet))
 	mux.HandleFunc("PUT /api/wheel-config", RequireRole("parent", s.handleWheelConfigPut))
+	mux.HandleFunc("GET /api/pet-config", RequireRole("parent", s.handlePetConfigGet))
+	mux.HandleFunc("PUT /api/pet-config", RequireRole("parent", s.handlePetConfigPut))
 
 	mux.HandleFunc("POST /api/bootstrap", RequireRole("parent", s.handleBootstrap))
 

@@ -5,6 +5,9 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
+
+	"good-habit/internal/pets"
 )
 
 type guideItem struct {
@@ -96,6 +99,22 @@ func (s *server) handleWheel(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// overviewPet 是家长总览里每个孩子的宠物摘要（设计文档 §6.5）：
+// 只含家长卡要展示的字段，数值取 Derive 推导值；无宠物时该字段为 null。
+type overviewPet struct {
+	Name            string `json:"name"`
+	Species         string `json:"species"`
+	SpeciesName     string `json:"speciesName"`
+	Breed           string `json:"breed"`
+	Variant         string `json:"variant"`
+	VariantName     string `json:"variantName"`
+	Rarity          int    `json:"rarity"` // 0 普通 / 1 稀有 / 2 超稀有
+	PersonalityName string `json:"personalityName"`
+	Stage           int    `json:"stage"`
+	StageName       string `json:"stageName"`
+	Sick            bool   `json:"sick"`
+}
+
 // GET /api/overview（parent）：各孩子余额/待发放/待选 + 今日得分笔数（内存直读）。
 func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	sess, _ := SessionFrom(r)
@@ -107,13 +126,15 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type ovChild struct {
-		ID          int64  `json:"id"`
-		DisplayName string `json:"displayName"`
-		Balance     int64  `json:"balance"`
-		Unfulfilled int64  `json:"unfulfilled"`
-		HasPending  bool   `json:"hasPending"`
+		ID          int64        `json:"id"`
+		DisplayName string       `json:"displayName"`
+		Balance     int64        `json:"balance"`
+		Unfulfilled int64        `json:"unfulfilled"`
+		HasPending  bool         `json:"hasPending"`
+		Pet         *overviewPet `json:"pet"` // nil = 还没领养宠物
 	}
 	children := []ovChild{}
+	now := time.Now().UnixMilli()
 	for rows.Next() {
 		var c ovChild
 		if err := rows.Scan(&c.ID, &c.DisplayName); err != nil {
@@ -121,8 +142,32 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			writeInternal(w, r, err, "读孩子失败")
 			return
 		}
-		bal, pending, unful := s.deps.Store.Child(c.ID).Stats()
+		acct := s.deps.Store.Child(c.ID)
+		bal, pending, unful := acct.Stats()
 		c.Balance, c.Unfulfilled, c.HasPending = bal, unful, pending != ""
+		// 宠物摘要：child.mu 内直读内存态 + 惰性推导（与 GET /api/pet 同语义，不落库）
+		acct.Lock()
+		if acct.Pet != nil {
+			st := *acct.Pet
+			d := pets.Derive(st, now)
+			sp, _ := pets.SpeciesByKey(st.Species)
+			va, _ := pets.VariantByKey(st.Species, st.Breed, st.Variant)
+			pa, _ := pets.PersonalityByKey(st.Personality)
+			c.Pet = &overviewPet{
+				Name:            st.Name,
+				Species:         st.Species,
+				SpeciesName:     sp.Name,
+				Breed:           st.Breed,
+				Variant:         st.Variant,
+				VariantName:     va.Name,
+				Rarity:          va.Rarity,
+				PersonalityName: pa.Name,
+				Stage:           d.Stage,
+				StageName:       pets.StageName(d.Stage),
+				Sick:            d.Sick,
+			}
+		}
+		acct.Unlock()
 		children = append(children, c)
 	}
 	rows.Close()
@@ -142,6 +187,7 @@ type ledgerRow struct {
 	PrizeName    string `json:"prizeName"`
 	Mode         string `json:"mode"`
 	Note         string `json:"note"`
+	PetAction    string `json:"petAction"` // 宠物动作 adopt/feed/bath/treat；其余行为空串
 	ChildName    string `json:"childName"` // 家长端「全部孩子」视图里标注是哪个孩子
 	Device       string `json:"device"`    // 由 user_agent 解析出的短设备标签；原始 UA 不出 API
 }
@@ -190,7 +236,7 @@ func (s *server) handleLedger(w http.ResponseWriter, r *http.Request) {
 	}
 
 	q := `SELECT l.id, l.created_at, l.kind, l.delta, l.balance_after, COALESCE(l.note, ''),
-	       COALESCE(ri.title, ''), COALESCE(d.mode, ''), COALESCE(p.name, ''), COALESCE(u.display_name, ''),
+	       COALESCE(l.pet_action, ''), COALESCE(ri.title, ''), COALESCE(d.mode, ''), COALESCE(p.name, ''), COALESCE(u.display_name, ''),
 	       l.user_agent
 	FROM ledger l
 	LEFT JOIN reward_items ri ON ri.id = l.ref_reward_item_id
@@ -212,7 +258,7 @@ func (s *server) handleLedger(w http.ResponseWriter, r *http.Request) {
 		var v ledgerRow
 		var ua string
 		if err := rows.Scan(&v.ID, &v.CreatedAt, &v.Kind, &v.Delta, &v.BalanceAfter,
-			&v.Note, &v.ItemTitle, &v.Mode, &v.PrizeName, &v.ChildName, &ua); err != nil {
+			&v.Note, &v.PetAction, &v.ItemTitle, &v.Mode, &v.PrizeName, &v.ChildName, &ua); err != nil {
 			writeInternal(w, r, err, "读账单失败")
 			return
 		}

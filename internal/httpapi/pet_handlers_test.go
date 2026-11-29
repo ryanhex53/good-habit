@@ -451,3 +451,196 @@ func TestPetJourney(t *testing.T) {
 	// 全程账单余额链自洽（§9.1 不变量；也兜底验证每个算子真的落了盘）
 	assertLedgerChain(t, deps.DBs, child.ID)
 }
+
+// petConfigT 是 /api/pet-config 的请求 / 响应形状（逐字 camelCase）。
+type petConfigT struct {
+	Adopt int64 `json:"adopt"`
+	Feed  int64 `json:"feed"`
+	Bath  int64 `json:"bath"`
+	Treat int64 `json:"treat"`
+}
+
+// overviewPetT / ovChildT 逐字对齐总览里孩子卡与宠物摘要的 JSON 字段。
+type overviewPetT struct {
+	Name            string `json:"name"`
+	Species         string `json:"species"`
+	SpeciesName     string `json:"speciesName"`
+	Breed           string `json:"breed"`
+	Variant         string `json:"variant"`
+	VariantName     string `json:"variantName"`
+	Rarity          int    `json:"rarity"`
+	PersonalityName string `json:"personalityName"`
+	Stage           int    `json:"stage"`
+	StageName       string `json:"stageName"`
+	Sick            bool   `json:"sick"`
+}
+
+type ovChildT struct {
+	ID          int64         `json:"id"`
+	DisplayName string        `json:"displayName"`
+	Pet         *overviewPetT `json:"pet"`
+}
+
+type overviewT struct {
+	Children []ovChildT `json:"children"`
+}
+
+// petLedgerRowT 只取本测试关心的账单列（复用包内既有 ledgerRowT 会与 read_handlers_test 重复）。
+type petLedgerRowT struct {
+	ID        int64  `json:"id"`
+	Kind      string `json:"kind"`
+	PetAction string `json:"petAction"`
+	Note      string `json:"note"`
+}
+
+type petLedgerT struct {
+	Rows []petLedgerRowT `json:"rows"`
+}
+
+// TestPetConfigOverviewLedger 家长端宠物定价（GET 默认 → 非法 PUT → 合法 PUT → 回读 →
+// 快照与孩子端生效）→ 总览宠物摘要（有宠 / 无宠）→ 账单 petAction → 双向角色检查。
+func TestPetConfigOverviewLedger(t *testing.T) {
+	deps, svc := newPetDeps(t)
+	h := New(deps)
+	p := regParent(t, svc, "petcfgdad")
+	pc := parentCookie(p.Token)
+	c1 := mkChild(t, h, pc, "petcfgkid1", "老大")
+	c2 := mkChild(t, h, pc, "petcfgkid2", "老二")
+	// 生产语义是启动时 LoadAll：家庭快照（默认宠物定价 30/3/2/5）在此重建
+	if err := deps.Store.LoadAll(deps.DBs); err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+
+	// ---- 1. GET 默认定价 30/3/2/5 ----
+	rr := doJSON(h, "GET", "/api/pet-config", nil, pc)
+	if rr.Code != 200 {
+		t.Fatalf("GET /api/pet-config = %d %s", rr.Code, rr.Body.String())
+	}
+	var cfg petConfigT
+	unmarshalTo(t, rr, &cfg)
+	if cfg != (petConfigT{Adopt: 30, Feed: 3, Bath: 2, Treat: 5}) {
+		t.Errorf("默认定价 = %+v, want {30 3 2 5}", cfg)
+	}
+
+	// ---- 2. 三个非法 PUT：0 / 1000 / 0 → 422 invalid_cost ----
+	for i, bad := range []petConfigT{
+		{Adopt: 0, Feed: 3, Bath: 2, Treat: 5},
+		{Adopt: 31, Feed: 4, Bath: 3, Treat: 1000},
+		{Adopt: 31, Feed: 4, Bath: 0, Treat: 6},
+	} {
+		rr = doJSON(h, "PUT", "/api/pet-config", bad, pc)
+		if rr.Code != 422 || errCode(t, rr) != "invalid_cost" {
+			t.Errorf("非法 PUT #%d = %d %s, want 422 invalid_cost", i, rr.Code, rr.Body.String())
+		}
+	}
+
+	// ---- 3. 合法 PUT 31/4/3/6 → 200 回显；GET 回读一致 ----
+	rr = doJSON(h, "PUT", "/api/pet-config", petConfigT{Adopt: 31, Feed: 4, Bath: 3, Treat: 6}, pc)
+	if rr.Code != 200 {
+		t.Fatalf("PUT /api/pet-config = %d %s", rr.Code, rr.Body.String())
+	}
+	var echoed petConfigT
+	unmarshalTo(t, rr, &echoed)
+	if echoed != (petConfigT{Adopt: 31, Feed: 4, Bath: 3, Treat: 6}) {
+		t.Errorf("PUT 回显 = %+v, want {31 4 3 6}", echoed)
+	}
+	rr = doJSON(h, "GET", "/api/pet-config", nil, pc)
+	unmarshalTo(t, rr, &cfg)
+	if cfg != (petConfigT{Adopt: 31, Feed: 4, Bath: 3, Treat: 6}) {
+		t.Errorf("回读定价 = %+v, want {31 4 3 6}", cfg)
+	}
+
+	// ---- 4. 家庭快照已随 reloadFamily 生效 ----
+	if fc := deps.Store.Family(p.FamilyID); fc == nil || fc.PetAdoptCost != 31 {
+		t.Errorf("快照领养价不符: %+v, want PetAdoptCost=31", fc)
+	}
+
+	// ---- 5. 孩子端 GET /api/pet 的 prices.adopt == 31 ----
+	kc1 := loginAs(t, h, "petcfgkid1", "password8")
+	rr = doJSON(h, "GET", "/api/pet", nil, kc1)
+	if rr.Code != 200 {
+		t.Fatalf("孩子 GET /api/pet = %d %s", rr.Code, rr.Body.String())
+	}
+	var g petGetT
+	unmarshalTo(t, rr, &g)
+	if g.Prices.Adopt != 31 {
+		t.Errorf("孩子看到领养价 = %d, want 31", g.Prices.Adopt)
+	}
+
+	// ---- 6. 补启动资金后领养小鸡「团团」（按新价 31 扣） ----
+	if rr := doJSON(h, "POST", "/api/adjustments", map[string]any{
+		"childId": c1.ID, "delta": int64(50), "note": "启动",
+	}, pc); rr.Code != 200 {
+		t.Fatalf("调整 = %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doJSON(h, "POST", "/api/pet/adopt", map[string]any{"species": "chicken", "name": "团团"}, kc1)
+	if rr.Code != 200 {
+		t.Fatalf("领养 = %d %s", rr.Code, rr.Body.String())
+	}
+
+	// ---- 7. 家长总览：老大有宠物摘要，老二 pet == null ----
+	rr = doJSON(h, "GET", "/api/overview", nil, pc)
+	if rr.Code != 200 {
+		t.Fatalf("overview = %d %s", rr.Code, rr.Body.String())
+	}
+	var ov overviewT
+	unmarshalTo(t, rr, &ov)
+	byID := map[int64]*ovChildT{}
+	for i := range ov.Children {
+		byID[ov.Children[i].ID] = &ov.Children[i]
+	}
+	kid1, kid2 := byID[c1.ID], byID[c2.ID]
+	if kid1 == nil || kid2 == nil {
+		t.Fatalf("overview 缺孩子: %+v", ov.Children)
+	}
+	if kid1.Pet == nil {
+		t.Fatalf("老大 pet = nil, want 宠物摘要")
+	}
+	if kid1.Pet.Name != "团团" || kid1.Pet.SpeciesName != "小鸡" ||
+		kid1.Pet.StageName != "幼崽" || kid1.Pet.Sick {
+		t.Errorf("老大宠物摘要不符: %+v", kid1.Pet)
+	}
+	if kid1.Pet.Stage != 0 || kid1.Pet.Species != "chicken" || kid1.Pet.Breed == "" ||
+		kid1.Pet.Variant == "" || kid1.Pet.VariantName == "" ||
+		kid1.Pet.Rarity < 0 || kid1.Pet.Rarity > 2 || kid1.Pet.PersonalityName == "" {
+		t.Errorf("老大宠物摘要其余字段不符: %+v", kid1.Pet)
+	}
+	if kid2.Pet != nil {
+		t.Errorf("老二 pet = %+v, want null", kid2.Pet)
+	}
+
+	// ---- 8. 账单：pet 行 petAction=adopt 且 note=宠物名；非 pet 行 petAction 为空串 ----
+	rr = doJSON(h, "GET", "/api/ledger", nil, kc1)
+	if rr.Code != 200 {
+		t.Fatalf("ledger = %d %s", rr.Code, rr.Body.String())
+	}
+	var lg petLedgerT
+	unmarshalTo(t, rr, &lg)
+	petRows := 0
+	for _, row := range lg.Rows {
+		if row.Kind == "pet" {
+			petRows++
+			if row.PetAction != "adopt" || row.Note != "团团" {
+				t.Errorf("pet 行 petAction=%q note=%q, want adopt / 团团", row.PetAction, row.Note)
+			}
+		} else if row.PetAction != "" {
+			t.Errorf("非 pet 行（kind=%s）petAction=%q, want 空串", row.Kind, row.PetAction)
+		}
+	}
+	if petRows != 1 {
+		t.Errorf("pet 行数 = %d, want 1", petRows)
+	}
+
+	// ---- 9. 角色检查：孩子改定价 403 / 家长看宠物 403 ----
+	rr = doJSON(h, "PUT", "/api/pet-config", petConfigT{Adopt: 50, Feed: 4, Bath: 3, Treat: 6}, kc1)
+	if rr.Code != 403 {
+		t.Errorf("孩子 PUT /api/pet-config = %d %s, want 403", rr.Code, rr.Body.String())
+	}
+	rr = doJSON(h, "GET", "/api/pet", nil, pc)
+	if rr.Code != 403 {
+		t.Errorf("家长 GET /api/pet = %d %s, want 403", rr.Code, rr.Body.String())
+	}
+
+	// 全程账单余额链自洽（§9.1 不变量；也兜底验证调整与领养都落了盘）
+	assertLedgerChain(t, deps.DBs, c1.ID)
+}
