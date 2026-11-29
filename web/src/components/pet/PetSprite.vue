@@ -221,9 +221,9 @@ const tailBands = computed(() => {
           stroke-linecap="round"
         />
 
-        <!-- 泰迪身侧卷毛鼓包（身后） -->
+        <!-- 泰迪身侧卷毛鼓包（身后）；左右对称，y 成对相同，key 必须带上 x -->
         <g v-if="breed === 'poodle'" :fill="p.body">
-          <circle v-for="c in POODLE_BODY_BUMPS" :key="c[1]" :cx="c[0]" :cy="c[1]" r="9" />
+          <circle v-for="c in POODLE_BODY_BUMPS" :key="c[0] + ':' + c[1]" :cx="c[0]" :cy="c[1]" r="9" />
         </g>
 
         <!-- 身体 + 肚皮 + 花纹（裁到身体椭圆内） -->

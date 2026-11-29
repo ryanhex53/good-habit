@@ -131,6 +131,8 @@ function pick(key: string): string {
 }
 
 // moodLine：舞台气泡台词，优先级与服务端 mood 一致——生病 > 饿 > 脏 > 开心。
+// 注意：开心分支每次调用都重新随机抽一行——调用方应按状态变化（mood / hunger / dirt / sick）记一次
+// 并缓存结果，不要直接写进模板绑定（否则每次重渲染都换台词）。
 export function moodLine(pet: PetView): string {
   if (pet.sick) return '呜…不舒服，想看医生'
   if (pet.hunger >= 2) return '肚子咕咕叫…'
@@ -141,6 +143,7 @@ export function moodLine(pet: PetView): string {
 }
 
 // tapLine：点一下宠物的随机回应——生病时只会哼哼，否则口癖 + 一句性格台词。
+// 同样每次调用重新随机：应在点击处理函数里调用一次并赋给 ref，而不是在模板里直接绑定。
 export function tapLine(pet: PetView): string {
   if (pet.sick) return '呜…'
   const line = pick(pet.personality)

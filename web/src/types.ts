@@ -251,6 +251,7 @@ export interface PetConfig {
 export interface OverviewPet {
   name: string
   species: PetSpeciesKey
+  speciesName: string
   breed: string
   variant: PetVariant
   variantName: string
