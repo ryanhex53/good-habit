@@ -1,0 +1,440 @@
+<script setup lang="ts">
+// 孩子端宠物页：无宠物 → 四张物种卡领养；有宠物 → 舞台 + 名字/性格 + 三条进度条 + 投喂 / 洗澡 / 治疗。
+// - 阈值不在前端推导：hunger / dirt / mood / sick 由服务端给出，进度条只按 hunger / dirt 分级换色；
+//   动作前置条件（饱食 ≤ 60 才能投喂等）与服务端 actDefs 一致，只用来提前禁用按钮。
+// - 台词函数 moodLine / tapLine 每次调用都重新随机：只在状态变化 / 点击时调一次并记进 ref，不直接绑模板。
+// - 领养响应经 applyAdopted 落地：开箱弹窗（Task 11）会在 POST 与这一步之间接入。
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { api, errMsg } from '../../api'
+import TickNumber from '../../components/TickNumber.vue'
+import PetSprite from '../../components/pet/PetSprite.vue'
+import { RARITY_NAME, SPECIES_LABEL, moodLine, tapLine } from '../../components/pet/catalog'
+import { useDialogs } from '../../composables/useDialogs'
+import { useToast } from '../../composables/useToast'
+import type {
+  PetActionResp,
+  PetInfo,
+  PetReleaseResp,
+  PetRenameResp,
+  PetSpeciesKey,
+} from '../../types'
+
+type PetAction = 'feed' | 'bath' | 'treat'
+
+const dialogs = useDialogs()
+const toast = useToast()
+
+// info 为 null = 还没拿到 /api/pet：整页不渲染，避免先闪一下 0 分
+const info = ref<PetInfo | null>(null)
+const pet = computed(() => info.value?.pet ?? null)
+const busy = ref(false) // 有写请求在途：禁掉会扣分 / 改状态的按钮，防连点
+
+// 领养卡的代表形象（幼崽、普通毛色）：鸡 / 鸭 yellow、猫 orange、狗 shiba
+const SPECIES: { key: PetSpeciesKey; breed: string }[] = [
+  { key: 'chicken', breed: 'yellow' },
+  { key: 'duck', breed: 'yellow' },
+  { key: 'cat', breed: 'orange' },
+  { key: 'dog', breed: 'shiba' },
+]
+
+// ---- 扣分浮动标签（与转盘页同款）----
+const floatText = ref('')
+let floatTimer: ReturnType<typeof setTimeout> | undefined
+const prefersReduced = () =>
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+function showFloat(cost: number) {
+  if (prefersReduced()) return
+  floatText.value = '−' + cost // − 是 U+2212 减号，不是连字符
+  if (floatTimer !== undefined) clearTimeout(floatTimer)
+  floatTimer = setTimeout(() => {
+    floatText.value = ''
+    floatTimer = undefined
+  }, 750)
+}
+
+// ---- 开心：^^ 眼 + 爱心（由 PetSprite 画）+ 整个形象弹一下 ----
+const happy = ref(false)
+let happyTimer: ReturnType<typeof setTimeout> | undefined
+const sprite = ref<{ $el: SVGElement | undefined } | null>(null)
+
+// 与 TickNumber 同款：先移除类、强制回流、再加回——连续点击也能重新触发
+function playBump() {
+  const el = sprite.value?.$el
+  if (!el) return
+  el.classList.remove('animate-bump')
+  void el.getBoundingClientRect()
+  el.classList.add('animate-bump')
+}
+
+function setHappy(ms: number) {
+  happy.value = true
+  playBump()
+  if (happyTimer !== undefined) clearTimeout(happyTimer)
+  happyTimer = setTimeout(() => {
+    happy.value = false
+    happyTimer = undefined
+  }, ms)
+}
+
+// ---- 气泡台词：点击回应优先，否则显示状态台词 ----
+const tapText = ref('')
+let tapTimer: ReturnType<typeof setTimeout> | undefined
+const moodText = ref('')
+
+// 状态台词只在 mood / hunger / dirt / sick / personality / species 变化时重抽一次
+const moodKey = computed(() => {
+  const p = pet.value
+  return p ? `${p.species}|${p.personality}|${p.mood}|${p.hunger}|${p.dirt}|${p.sick}` : ''
+})
+watch(
+  moodKey,
+  () => {
+    moodText.value = pet.value ? moodLine(pet.value) : ''
+    tapText.value = '' // 状态变了，点击回应让位给状态台词
+  },
+  { immediate: true },
+)
+
+// ---- 数据 ----
+async function load() {
+  info.value = await api<PetInfo>('GET', '/api/pet')
+}
+
+// 四张卡同一个价：余额够不够领养（不够的卡片置灰、文案「积分不够」）
+const canAdopt = computed(
+  () => info.value !== null && info.value.balance >= info.value.prices.adopt,
+)
+
+async function adopt(species: PetSpeciesKey) {
+  if (busy.value || !info.value || !canAdopt.value) return
+  const name = await dialogs.prompt({
+    title: '给它取个名字',
+    label: '名字（1–8 个字）',
+    confirmText: '领养',
+  })
+  if (name === null) return
+  busy.value = true
+  try {
+    const resp = await api<PetActionResp>('POST', '/api/pet/adopt', { species, name })
+    applyAdopted(resp)
+  } catch (e) {
+    toast.show(errMsg(e))
+    load().catch(() => undefined)
+  } finally {
+    busy.value = false
+  }
+}
+
+// 领养结果落地（开箱弹窗接入后，由弹窗播完再调用这里）
+function applyAdopted(resp: PetActionResp) {
+  if (!info.value) return
+  info.value.pet = resp.pet
+  info.value.balance = resp.balance
+  showFloat(Math.abs(resp.entry.delta))
+}
+
+async function act(action: PetAction) {
+  const cur = pet.value
+  if (busy.value || !cur) return
+  busy.value = true
+  const prevStage = cur.stage
+  try {
+    const resp = await api<PetActionResp>('POST', '/api/pet/' + action)
+    if (!info.value) return
+    info.value.pet = resp.pet
+    info.value.balance = resp.balance
+    showFloat(Math.abs(resp.entry.delta))
+    setHappy(800)
+    // 成长里程碑：这次照料让阶段提升
+    if (resp.pet.stage > prevStage) {
+      toast.show(`🎉 ${resp.pet.name} 长成${resp.pet.stageName}啦！`)
+    }
+  } catch (e) {
+    toast.show(errMsg(e))
+    load().catch(() => undefined)
+  } finally {
+    busy.value = false
+  }
+}
+
+async function rename() {
+  const cur = pet.value
+  if (busy.value || !cur) return
+  const name = await dialogs.prompt({
+    title: '改名字',
+    label: '新名字（1–8 个字）',
+    value: cur.name,
+    confirmText: '保存',
+  })
+  if (name === null || name === cur.name) return
+  busy.value = true
+  try {
+    const resp = await api<PetRenameResp>('PATCH', '/api/pet', { name })
+    if (info.value) info.value.pet = resp.pet
+  } catch (e) {
+    toast.show(errMsg(e))
+  } finally {
+    busy.value = false
+  }
+}
+
+async function release() {
+  const cur = pet.value
+  if (busy.value || !cur) return
+  const ok = await dialogs.confirm({
+    title: '送去宠物乐园',
+    message: `把${cur.name}送去宠物乐园？它会留在图鉴里，之后就能领养新的小伙伴了。`,
+    confirmText: '送它去',
+    cancelText: '再想想',
+  })
+  if (!ok) return
+  busy.value = true
+  try {
+    const r = await api<PetReleaseResp>('POST', '/api/pet/release')
+    if (!info.value) return
+    info.value.pet = null
+    info.value.balance = r.balance
+  } catch (e) {
+    toast.show(errMsg(e))
+    load().catch(() => undefined)
+  } finally {
+    busy.value = false
+  }
+}
+
+// 图鉴弹窗：Task 12 接入
+function openCollection(): void {}
+
+// 点一下宠物：随机回应 + 开心 1.2 秒；回应停留几秒后气泡回到状态台词
+function onTap() {
+  const cur = pet.value
+  if (!cur) return
+  tapText.value = tapLine(cur)
+  setHappy(1200)
+  if (tapTimer !== undefined) clearTimeout(tapTimer)
+  tapTimer = setTimeout(() => {
+    tapText.value = ''
+    tapTimer = undefined
+  }, 3000)
+}
+
+// 衰减是惰性计算的：回到前台时数值已经变了，重取一次
+function onVisible() {
+  if (document.visibilityState === 'visible') load().catch(() => undefined)
+}
+function onFocus() {
+  load().catch(() => undefined)
+}
+
+onMounted(() => {
+  load().catch(() => undefined)
+  document.addEventListener('visibilitychange', onVisible)
+  window.addEventListener('focus', onFocus)
+})
+
+onUnmounted(() => {
+  document.removeEventListener('visibilitychange', onVisible)
+  window.removeEventListener('focus', onFocus)
+  if (floatTimer !== undefined) clearTimeout(floatTimer)
+  if (happyTimer !== undefined) clearTimeout(happyTimer)
+  if (tapTimer !== undefined) clearTimeout(tapTimer)
+})
+
+// ---- 进度条 ----
+const STAT_MAX = 100 // 饱食 / 清洁的刻度上限（投喂、洗澡都回到 100）
+const STAGE_JUVENILE = 60 // 幼崽 → 少年 的成长值（成年 = growthMax，刻在条尾）
+
+function pct(v: number, max: number): string {
+  return Math.min(100, Math.max(0, (v / max) * 100)) + '%'
+}
+
+const bars = computed(() => {
+  const p = pet.value
+  if (!p) return []
+  const tint = (lv: 0 | 1 | 2) => (lv === 2 ? 'bg-error' : lv === 1 ? 'bg-warning' : 'bg-primary')
+  return [
+    { key: 'satiety', label: '饱食', value: '', width: pct(p.satiety, STAT_MAX), tint: tint(p.hunger) },
+    { key: 'cleanliness', label: '清洁', value: '', width: pct(p.cleanliness, STAT_MAX), tint: tint(p.dirt) },
+    {
+      key: 'growth',
+      label: '成长',
+      value: `${p.growth}/${p.growthMax}`,
+      width: pct(p.growth, p.growthMax),
+      tint: 'bg-primary',
+    },
+  ]
+})
+const juvenileTick = computed(() => pct(STAGE_JUVENILE, pet.value?.growthMax ?? STAGE_JUVENILE))
+
+// ---- 照料按钮：前置条件不满足 → 禁用并说明；再看余额 ----
+const ACTION_COLOR: Record<PetAction, string> = {
+  feed: 'btn-primary',
+  bath: 'btn-secondary',
+  treat: 'btn-accent',
+}
+
+const actions = computed(() => {
+  const p = pet.value
+  const cur = info.value
+  if (!p || !cur) return []
+  const defs: { key: PetAction; label: string; price: number; reason: string }[] = [
+    { key: 'feed', label: '投喂', price: cur.prices.feed, reason: p.satiety > 60 ? '吃饱啦' : '' },
+    { key: 'bath', label: '洗澡', price: cur.prices.bath, reason: p.cleanliness > 60 ? '很干净' : '' },
+    { key: 'treat', label: '治疗', price: cur.prices.treat, reason: p.sick ? '' : '很健康' },
+  ]
+  return defs.map((d) => {
+    const reason = d.reason || (cur.balance < d.price ? '积分不够' : '')
+    return { ...d, sub: reason || `${d.price} 分`, disabled: reason !== '' }
+  })
+})
+</script>
+
+<template>
+  <div class="flex flex-col gap-4">
+    <!-- 顶部积分行（照抄转盘页） -->
+    <p v-if="info" class="relative flex items-baseline justify-center gap-1.5">
+      <span class="text-base text-base-content/60">当前积分</span>
+      <!-- 浮标挂在包住数字的定位容器里，left-1/2 才正对数字（整行中心会偏到数字左侧） -->
+      <span class="relative inline-block">
+        <TickNumber :value="info.balance" enter class="text-stat text-base-content" />
+        <span v-if="floatText" class="float-chip">{{ floatText }}</span>
+      </span>
+      <span class="text-sm text-base-content/55">分</span>
+    </p>
+
+    <!-- ===== 无宠物：领养 ===== -->
+    <template v-if="info && !pet">
+      <div class="text-center">
+        <h2 class="text-title">领养一只宠物</h2>
+        <p class="text-sm text-base-content/60">选一种小动物，毛色和性格开箱才知道</p>
+      </div>
+      <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <button
+          v-for="sp in SPECIES"
+          :key="sp.key"
+          type="button"
+          class="surface relative flex flex-col items-center gap-1 px-2 pt-7 pb-3 text-center disabled:cursor-not-allowed disabled:opacity-50"
+          :disabled="busy || !canAdopt"
+          @click="adopt(sp.key)"
+        >
+          <!-- 角标放右上角：pt-7 让它不压到猫狗的耳尖 -->
+          <span
+            v-if="sp.key === 'cat' || sp.key === 'dog'"
+            class="status-chip absolute top-2 right-2"
+          >
+            随机品种
+          </span>
+          <PetSprite :species="sp.key" :breed="sp.breed" variant="common" :stage="0" :size="96" backdrop />
+          <span class="text-base font-semibold">{{ SPECIES_LABEL[sp.key] }}</span>
+          <span class="text-sm" :class="canAdopt ? 'text-brand-ink' : 'text-error'">
+            {{ canAdopt ? `${info.prices.adopt} 分` : '积分不够' }}
+          </span>
+          <span class="text-xs text-base-content/55">随机毛色 · 随机性格</span>
+        </button>
+      </div>
+    </template>
+
+    <!-- ===== 有宠物 ===== -->
+    <template v-else-if="info && pet">
+      <!-- 舞台：暖色渐变纸面 + 草地弧线，形象站草地中央 -->
+      <section
+        class="surface relative overflow-hidden bg-linear-to-b from-accent/25 to-primary/15"
+      >
+        <div class="absolute bottom-0 left-[-20%] h-10 w-[140%] rounded-[100%] bg-success/25"></div>
+        <p
+          class="absolute top-3 left-1/2 -translate-x-1/2 rounded-full bg-base-100 px-3 py-1 text-sm whitespace-nowrap shadow"
+        >
+          {{ tapText || moodText }}
+        </p>
+        <div class="flex justify-center pt-10 pb-6">
+          <PetSprite
+            ref="sprite"
+            :species="pet.species"
+            :breed="pet.breed"
+            :variant="pet.variant"
+            :stage="pet.stage"
+            :hunger="pet.hunger"
+            :dirt="pet.dirt"
+            :sick="pet.sick"
+            :happy="happy && !pet.sick"
+            :size="220"
+            :alt="pet.name"
+            class="cursor-pointer"
+            @click="onTap"
+          />
+        </div>
+      </section>
+
+      <!-- 名字 + 阶段 + 改名；品种 · 毛色（稀有加胶囊）；性格胶囊 -->
+      <div class="flex flex-col gap-1.5">
+        <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <h2 class="text-title">{{ pet.name }}</h2>
+          <span class="status-chip">{{ pet.stageName }}</span>
+          <!-- 手机上放大到 44px 触控高度，字保持小号，别抢名字的风头 -->
+          <button
+            type="button"
+            class="btn btn-ghost btn-xs max-lg:btn-md max-lg:min-h-11 max-lg:text-sm"
+            @click="rename"
+          >
+            改名
+          </button>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 text-sm text-base-content/70">
+          <span>{{ pet.breedName }} · {{ pet.variantName }}</span>
+          <span v-if="pet.rarity >= 1" class="status-chip">{{ RARITY_NAME[pet.rarity] }}</span>
+        </div>
+        <div>
+          <span class="status-chip">{{ pet.personalityName }} · {{ pet.personalityDesc }}</span>
+        </div>
+      </div>
+
+      <div v-if="pet.sick" class="alert alert-warning py-2 text-sm" role="alert">
+        生病了！花 {{ info.prices.treat }} 分带它看医生吧
+      </div>
+
+      <!-- 三条进度条（daisyUI progress 已被 exclude，手绘）；成长条带阶段刻度 -->
+      <div class="flex flex-col gap-2.5">
+        <div v-for="bar in bars" :key="bar.key">
+          <div class="mb-1 flex items-baseline justify-between text-sm">
+            <span class="text-base-content/70">{{ bar.label }}</span>
+            <span v-if="bar.value" class="text-xs text-base-content/55 tabular-nums">{{ bar.value }}</span>
+          </div>
+          <div class="relative">
+            <div class="h-2 rounded-full bg-base-200">
+              <div class="h-2 rounded-full" :class="bar.tint" :style="{ width: bar.width }"></div>
+            </div>
+            <template v-if="bar.key === 'growth'">
+              <i
+                class="absolute top-1/2 h-3.5 w-px -translate-y-1/2 bg-base-content/30"
+                :style="{ left: juvenileTick }"
+              ></i>
+              <i class="absolute top-1/2 right-0 h-3.5 w-px -translate-y-1/2 bg-base-content/30"></i>
+            </template>
+          </div>
+        </div>
+      </div>
+
+      <!-- 动作区：投喂 / 洗澡 / 治疗 -->
+      <div class="grid grid-cols-3 gap-2 sm:gap-3">
+        <button
+          v-for="a in actions"
+          :key="a.key"
+          type="button"
+          class="btn h-auto min-h-16 flex-col items-center justify-center gap-0.5 py-3 text-base leading-snug max-lg:btn-lg"
+          :class="ACTION_COLOR[a.key]"
+          :disabled="a.disabled || busy"
+          @click="act(a.key)"
+        >
+          <span>{{ a.label }}</span>
+          <small class="text-xs opacity-80">{{ a.sub }}</small>
+        </button>
+      </div>
+
+      <div class="flex justify-center gap-2">
+        <button type="button" class="btn btn-ghost max-lg:btn-lg" @click="openCollection">图鉴</button>
+        <button type="button" class="btn btn-ghost max-lg:btn-lg" @click="release">送去宠物乐园</button>
+      </div>
+    </template>
+  </div>
+</template>

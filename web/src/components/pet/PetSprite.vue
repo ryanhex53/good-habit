@@ -39,8 +39,9 @@ const props = withDefaults(
     happy?: boolean
     size?: number
     alt?: string // 无障碍名称；缺省为物种名
+    backdrop?: boolean // 形象后垫一枚柔和圆盘：近白毛色在白色纸面上会"隐身"，白色表面上的小图（领养卡）才开
   }>(),
-  { hunger: 0, dirt: 0, sick: false, happy: false, size: 160 },
+  { hunger: 0, dirt: 0, sick: false, happy: false, size: 160, backdrop: false },
 )
 
 // ---- 与品种无关的固定语义色 ----
@@ -155,6 +156,9 @@ const tailBands = computed(() => {
         <ellipse :cx="body.cx" :cy="body.cy" :rx="body.rx" :ry="body.ry" />
       </clipPath>
     </defs>
+
+    <!-- 背景圆盘（可选）：第一个元素、在呼吸组之外，不随动画动；颜色跟随主题令牌 -->
+    <circle v-if="backdrop" cx="100" cy="118" r="86" style="fill: var(--color-base-300); fill-opacity: 0.55" />
 
     <!-- 地面阴影：不随呼吸动 -->
     <ellipse cx="100" cy="184" :rx="46 * bodyS" ry="7" :fill="INK" opacity=".16" />

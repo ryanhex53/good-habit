@@ -12,6 +12,7 @@ const routes: RouteRecordRaw[] = [
     children: [
       { path: '', redirect: '/kid/home' },
       { path: 'home', component: () => import('./views/kid/HomeView.vue') },
+      { path: 'pet', component: () => import('./views/kid/PetView.vue') },
       { path: 'wheel', component: () => import('./views/kid/WheelView.vue') },
       { path: 'bills', component: () => import('./views/kid/BillsView.vue') },
     ],
