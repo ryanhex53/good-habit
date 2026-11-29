@@ -3,6 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api } from '../../api'
 import EmptyState from '../../components/ui/EmptyState.vue'
 import PageHeader from '../../components/ui/PageHeader.vue'
+import PetSprite from '../../components/pet/PetSprite.vue'
 import type { OverviewInfo } from '../../types'
 
 const info = ref<OverviewInfo | null>(null)
@@ -71,6 +72,27 @@ onMounted(async () => {
             <p class="mt-4 flex items-baseline gap-1.5">
               <span class="text-display">{{ c.balance }}</span>
               <span class="text-sm text-base-content/55">分</span>
+            </p>
+            <!-- 宠物行：有 → 形象 + 名字 · 阶段（生病加胶囊）；没有 → 还没领养宠物 -->
+            <p class="mt-2 flex items-center gap-2 text-sm text-base-content/70">
+              <template v-if="c.pet">
+                <PetSprite
+                  class="shrink-0"
+                  :species="c.pet.species"
+                  :breed="c.pet.breed"
+                  :variant="c.pet.variant"
+                  :stage="c.pet.stage"
+                  :sick="c.pet.sick"
+                  :size="32"
+                  alt=""
+                  backdrop
+                />
+                <span class="min-w-0 truncate">{{ c.pet.name }} · {{ c.pet.stageName }}</span>
+                <span v-if="c.pet.sick" class="status-chip">
+                  <span class="size-1.5 rounded-full bg-error"></span>生病了
+                </span>
+              </template>
+              <template v-else>还没领养宠物</template>
             </p>
             <div class="mt-4">
               <RouterLink

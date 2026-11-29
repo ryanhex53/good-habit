@@ -335,9 +335,20 @@ const actions = computed(() => {
 
     <!-- ===== 无宠物：领养 ===== -->
     <template v-if="info && !pet">
-      <div class="text-center">
+      <!-- 头部右侧留一个图鉴入口：送走一只后不必先再领一只才能翻图鉴 / 纪念册。
+           按钮绝对定位、用负外边距垂直居中（btn-sm 32px，手机放大到 44px）——不用 -translate-y-1/2：
+           daisyUI 的 .btn:active 会改写 translate，按下瞬间会跳位 -->
+      <div class="relative text-center">
         <h2 class="text-title">领养一只宠物</h2>
         <p class="text-sm text-base-content/60">选一种小动物，毛色和性格开箱才知道</p>
+        <button
+          type="button"
+          class="btn btn-ghost btn-sm absolute top-1/2 right-0 -mt-4 max-lg:min-h-11 max-lg:-mt-[22px]"
+          :disabled="busy"
+          @click="openCollection"
+        >
+          图鉴
+        </button>
       </div>
       <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <button

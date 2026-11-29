@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { api, errMsg } from '../../api'
 import { useDialogs } from '../../composables/useDialogs'
 import { useToast } from '../../composables/useToast'
 import EmptyState from '../../components/ui/EmptyState.vue'
 import PageHeader from '../../components/ui/PageHeader.vue'
 import RowCard from '../../components/ui/RowCard.vue'
-import type { PrizeAdminView } from '../../types'
+import type { PetConfig, PrizeAdminView } from '../../types'
 
 const prizes = ref<PrizeAdminView[]>([])
 const error = ref('')
@@ -16,6 +16,18 @@ const newEmoji = ref('')
 const singleCost = ref<number | null>(null)
 const doubleCost = ref<number | null>(null)
 
+// 宠物定价：四项各 1–999、互不约束（与转盘的单 ≤ 双不同），错误提示放在本区块内。
+// v-model.number 在输入框清空时给的是 ''（不是 null），类型里带上它才能判空
+const petAdopt = ref<number | '' | null>(null)
+const petFeed = ref<number | '' | null>(null)
+const petBath = ref<number | '' | null>(null)
+const petTreat = ref<number | '' | null>(null)
+const petError = ref('')
+// 只拦空值；范围校验交给服务端，让它的话（「每项价格需在 1–999 之间」）原样透出
+const petIncomplete = computed(() =>
+  [petAdopt, petFeed, petBath, petTreat].some((v) => v.value === null || v.value === ''),
+)
+
 const dialogs = useDialogs()
 const toast = useToast()
 
@@ -24,6 +36,11 @@ async function load() {
   const cfg = await api<{ singleCost: number; doubleCost: number }>('GET', '/api/wheel-config')
   singleCost.value = cfg.singleCost
   doubleCost.value = cfg.doubleCost
+  const pet = await api<PetConfig>('GET', '/api/pet-config')
+  petAdopt.value = pet.adopt
+  petFeed.value = pet.feed
+  petBath.value = pet.bath
+  petTreat.value = pet.treat
 }
 
 async function create() {
@@ -90,6 +107,21 @@ async function saveCost() {
   }
 }
 
+async function savePetCost() {
+  petError.value = ''
+  try {
+    await api('PUT', '/api/pet-config', {
+      adopt: petAdopt.value,
+      feed: petFeed.value,
+      bath: petBath.value,
+      treat: petTreat.value,
+    })
+    toast.show('宠物定价已更新')
+  } catch (e) {
+    petError.value = errMsg(e)
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -133,6 +165,68 @@ onMounted(load)
           </button>
         </div>
         <p class="text-xs text-base-content/50">约束：1 ≤ 单抽价 ≤ 双抽价 ≤ 999</p>
+      </div>
+    </div>
+
+    <div class="surface mt-6 p-5">
+      <div class="flex flex-col gap-3">
+        <h3 class="text-base font-semibold">宠物定价</h3>
+        <!-- 手机上四项排成 2×2（一行四项会挤成 3+1），sm 起与转盘定价同款一行到底 -->
+        <div class="grid grid-cols-2 gap-3 sm:flex sm:flex-wrap sm:items-end">
+          <div>
+            <label class="field-label" for="pet-adopt-cost">领养</label>
+            <input
+              id="pet-adopt-cost"
+              v-model.number="petAdopt"
+              type="number"
+              min="1"
+              max="999"
+              class="input w-24 text-base max-lg:input-lg"
+            />
+          </div>
+          <div>
+            <label class="field-label" for="pet-feed-cost">投喂</label>
+            <input
+              id="pet-feed-cost"
+              v-model.number="petFeed"
+              type="number"
+              min="1"
+              max="999"
+              class="input w-24 text-base max-lg:input-lg"
+            />
+          </div>
+          <div>
+            <label class="field-label" for="pet-bath-cost">洗澡</label>
+            <input
+              id="pet-bath-cost"
+              v-model.number="petBath"
+              type="number"
+              min="1"
+              max="999"
+              class="input w-24 text-base max-lg:input-lg"
+            />
+          </div>
+          <div>
+            <label class="field-label" for="pet-treat-cost">治疗</label>
+            <input
+              id="pet-treat-cost"
+              v-model.number="petTreat"
+              type="number"
+              min="1"
+              max="999"
+              class="input w-24 text-base max-lg:input-lg"
+            />
+          </div>
+          <button
+            class="btn btn-primary justify-self-start max-lg:btn-lg"
+            :disabled="petIncomplete"
+            @click="savePetCost"
+          >
+            保存
+          </button>
+        </div>
+        <div v-if="petError" class="alert alert-error py-2 text-sm" role="alert">{{ petError }}</div>
+        <p class="text-xs text-base-content/50">每项 1–999 分</p>
       </div>
     </div>
 

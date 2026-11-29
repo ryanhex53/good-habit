@@ -10,6 +10,7 @@ const { me, logout } = useSession()
 
 const links = [
   { to: '/kid/home', label: '首页', icon: 'home' },
+  { to: '/kid/pet', label: '宠物', icon: 'paw' },
   { to: '/kid/wheel', label: '转盘', icon: 'wheel' },
   { to: '/kid/bills', label: '账单', icon: 'receipt' },
 ]
@@ -74,7 +75,7 @@ async function doLogout() {
     <nav
       class="fixed inset-x-0 bottom-0 z-10 border-t border-base-300 bg-base-100 pb-[env(safe-area-inset-bottom)] lg:hidden"
     >
-      <div class="mx-auto grid max-w-2xl grid-cols-3">
+      <div class="mx-auto grid max-w-2xl grid-cols-4">
         <RouterLink
           v-for="l in links"
           :key="l.to"
