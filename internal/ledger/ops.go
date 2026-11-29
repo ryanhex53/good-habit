@@ -6,6 +6,8 @@ package ledger
 import (
 	"database/sql"
 	"fmt"
+
+	"good-habit/internal/pets"
 )
 
 // Op 是可进组提交队列（容量 8192 的 channel）的落盘算子。
@@ -170,4 +172,60 @@ func nullablePicked(p *int) any {
 		return nil
 	}
 	return *p
+}
+
+// PetOp：宠物动作。adopt → INSERT pets；其余 → UPDATE pets（影响行数必须恰为 1）；
+// Delta != 0 时再写一条 kind='pet' 账单行（note = 宠物名）；最后 setBalance。
+type PetOp struct {
+	UUID, Action        string // Action: adopt | feed | bath | treat | release | rename
+	FamilyID, ChildID   int64
+	Delta, BalanceAfter int64
+	UserAgent           string
+	Pet                 pets.State
+	ReleasedAt          int64 // > 0 → 归档
+	CreatedAt           int64
+}
+
+func (o PetOp) Apply(tx *sql.Tx) error {
+	if o.Action == "adopt" {
+		// released_at 固定 NULL：刚领养的宠物必然未归档
+		_, err := tx.Exec(
+			`INSERT INTO pets (uuid, family_id, child_id, species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at, released_at, created_at)
+			 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)`,
+			o.Pet.UUID, o.FamilyID, o.ChildID,
+			o.Pet.Species, o.Pet.Breed, o.Pet.Variant, o.Pet.Personality, o.Pet.Name,
+			o.Pet.Growth, o.Pet.Satiety, o.Pet.Cleanliness, o.Pet.Sick,
+			o.Pet.AnchorAt, o.Pet.AdoptedAt, o.CreatedAt,
+		)
+		if err != nil {
+			return fmt.Errorf("adopt 插入 pets: %w", err)
+		}
+	} else {
+		// released_at > 0 → 归档（送去宠物乐园），否则保持 NULL
+		res, err := tx.Exec(
+			`UPDATE pets SET name=?, growth=?, satiety=?, cleanliness=?, sick=?, anchor_at=?, released_at=? WHERE uuid=?`,
+			o.Pet.Name, o.Pet.Growth, o.Pet.Satiety, o.Pet.Cleanliness, o.Pet.Sick,
+			o.Pet.AnchorAt, nullInt64(o.ReleasedAt), o.Pet.UUID,
+		)
+		if err != nil {
+			return fmt.Errorf("更新 pets: %w", err)
+		}
+		n, _ := res.RowsAffected()
+		if n != 1 {
+			return fmt.Errorf("更新 pets: %s 影响 %d 行（应恰 1 行）", o.Pet.UUID, n)
+		}
+	}
+	if o.Delta != 0 {
+		// user_agent 列 NOT NULL：直接传字符串（空串即可），与 EarnOp 一致
+		_, err := tx.Exec(
+			`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, pet_action, note, user_agent, created_at)
+			 VALUES (?,?,?,?,?,'pet',?,?,?,?)`,
+			o.UUID, o.FamilyID, o.ChildID, o.Delta, o.BalanceAfter,
+			o.Action, o.Pet.Name, o.UserAgent, o.CreatedAt,
+		)
+		if err != nil {
+			return fmt.Errorf("pet 插入 ledger: %w", err)
+		}
+	}
+	return setBalance(tx, o.ChildID, o.BalanceAfter)
 }

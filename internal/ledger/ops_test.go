@@ -3,9 +3,11 @@ package ledger
 import (
 	"database/sql"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"good-habit/internal/db"
+	"good-habit/internal/pets"
 	"good-habit/migrations"
 )
 
@@ -323,5 +325,159 @@ func TestLedgerChain(t *testing.T) {
 	}
 	if i != len(want) {
 		t.Errorf("行数 = %d, want %d", i, len(want))
+	}
+}
+
+func TestPetOps(t *testing.T) {
+	dbs := newDB(t)
+	f := seed(t, dbs)
+	now := int64(1730000005000)
+	st := pets.NewState("pet-1", "dog", "shiba", "rare", "lively", "小白", now)
+
+	// 1. adopt：落 pets 行 + kind='pet' 账单行 + 余额
+	adopt := PetOp{
+		UUID: "u-pet-1", Action: "adopt", FamilyID: f.familyID, ChildID: f.childID,
+		Delta: -30, BalanceAfter: 70, UserAgent: "ua-pet", Pet: st, CreatedAt: now,
+	}
+	if err := dbs.WithTx(adopt.Apply); err != nil {
+		t.Fatalf("adopt Apply: %v", err)
+	}
+	var species, breed, variant, personality, name string
+	var growth, satiety, cleanliness, sick, anchorAt, adoptedAt int64
+	var releasedAt sql.NullInt64
+	err := dbs.Read.QueryRow(
+		"SELECT species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at, released_at FROM pets WHERE uuid='pet-1'",
+	).Scan(&species, &breed, &variant, &personality, &name, &growth, &satiety, &cleanliness, &sick, &anchorAt, &adoptedAt, &releasedAt)
+	if err != nil {
+		t.Fatalf("查 pets: %v", err)
+	}
+	if species != "dog" || breed != "shiba" || variant != "rare" || personality != "lively" || name != "小白" ||
+		growth != 0 || satiety != 80 || cleanliness != 80 || sick != 0 ||
+		anchorAt != now || adoptedAt != now || releasedAt.Valid {
+		t.Errorf("adopt pets 行不符: species=%s breed=%s variant=%s personality=%s name=%s growth=%d satiety=%d clean=%d sick=%d anchor=%d adopted=%d released=%v",
+			species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchorAt, adoptedAt, releasedAt)
+	}
+	var kind, petAction, ua string
+	var delta, bal int64
+	var note string
+	if err := dbs.Read.QueryRow(
+		"SELECT kind, pet_action, delta, balance_after, note, user_agent FROM ledger WHERE uuid='u-pet-1'",
+	).Scan(&kind, &petAction, &delta, &bal, &note, &ua); err != nil {
+		t.Fatalf("查 adopt ledger: %v", err)
+	}
+	if kind != "pet" || petAction != "adopt" || delta != -30 || bal != 70 || note != "小白" || ua != "ua-pet" {
+		t.Errorf("adopt ledger 行不符: kind=%s pet_action=%s delta=%d bal=%d note=%s ua=%s", kind, petAction, delta, bal, note, ua)
+	}
+	var userBal int64
+	if err := dbs.Read.QueryRow("SELECT balance FROM users WHERE id=?", f.childID).Scan(&userBal); err != nil {
+		t.Fatalf("查 users: %v", err)
+	}
+	if userBal != 70 {
+		t.Errorf("users.balance = %d, want 70", userBal)
+	}
+
+	countLedger := func() int64 {
+		t.Helper()
+		var n int64
+		if err := dbs.Read.QueryRow("SELECT COUNT(*) FROM ledger").Scan(&n); err != nil {
+			t.Fatalf("COUNT ledger: %v", err)
+		}
+		return n
+	}
+
+	// 2. feed：UPDATE pets 锚点字段 + 一条 pet 账单行
+	feedSt := st
+	feedSt.Satiety = 100
+	feedSt.Growth = 4
+	feedSt.AnchorAt = now + 1
+	feed := PetOp{
+		UUID: "u-pet-2", Action: "feed", FamilyID: f.familyID, ChildID: f.childID,
+		Delta: -3, BalanceAfter: 67, UserAgent: "ua-pet", Pet: feedSt, CreatedAt: now + 1,
+	}
+	if err := dbs.WithTx(feed.Apply); err != nil {
+		t.Fatalf("feed Apply: %v", err)
+	}
+	if err := dbs.Read.QueryRow(
+		"SELECT satiety, growth, anchor_at FROM pets WHERE uuid='pet-1'",
+	).Scan(&satiety, &growth, &anchorAt); err != nil {
+		t.Fatalf("查 feed pets: %v", err)
+	}
+	if satiety != 100 || growth != 4 || anchorAt != now+1 {
+		t.Errorf("feed 后 pets: satiety=%d growth=%d anchor=%d, want 100/%d/%d", satiety, growth, anchorAt, 4, now+1)
+	}
+	if err := dbs.Read.QueryRow("SELECT pet_action FROM ledger WHERE uuid='u-pet-2'").Scan(&petAction); err != nil {
+		t.Fatalf("查 feed ledger: %v", err)
+	}
+	if petAction != "feed" {
+		t.Errorf("feed ledger pet_action = %q, want feed", petAction)
+	}
+	if err := dbs.Read.QueryRow("SELECT balance FROM users WHERE id=?", f.childID).Scan(&userBal); err != nil {
+		t.Fatalf("查 feed users: %v", err)
+	}
+	if userBal != 67 {
+		t.Errorf("feed 后 users.balance = %d, want 67", userBal)
+	}
+	// adopt + feed 各一条账单行；后续 rename / release（Delta 0）都不得再增
+	afterFeed := countLedger()
+
+	// 3. rename：Delta 0 → 只改 pets.name，不写账单行
+	renameSt := feedSt
+	renameSt.Name = "大白"
+	rename := PetOp{
+		UUID: "u-pet-3", Action: "rename", FamilyID: f.familyID, ChildID: f.childID,
+		Delta: 0, BalanceAfter: 67, Pet: renameSt, CreatedAt: now + 1,
+	}
+	if err := dbs.WithTx(rename.Apply); err != nil {
+		t.Fatalf("rename Apply: %v", err)
+	}
+	if err := dbs.Read.QueryRow("SELECT name FROM pets WHERE uuid='pet-1'").Scan(&name); err != nil {
+		t.Fatalf("查 rename pets: %v", err)
+	}
+	if name != "大白" {
+		t.Errorf("rename 后 pets.name = %q, want 大白", name)
+	}
+	if after := countLedger(); after != afterFeed {
+		t.Errorf("rename 后 ledger 行数 = %d, want 不变 %d", after, afterFeed)
+	}
+
+	// 4. release：ReleasedAt 归档，不写账单行
+	release := PetOp{
+		UUID: "u-pet-4", Action: "release", FamilyID: f.familyID, ChildID: f.childID,
+		Delta: 0, BalanceAfter: 67, Pet: renameSt, ReleasedAt: now + 2, CreatedAt: now + 2,
+	}
+	if err := dbs.WithTx(release.Apply); err != nil {
+		t.Fatalf("release Apply: %v", err)
+	}
+	var gotReleased sql.NullInt64
+	if err := dbs.Read.QueryRow("SELECT released_at FROM pets WHERE uuid='pet-1'").Scan(&gotReleased); err != nil {
+		t.Fatalf("查 release pets: %v", err)
+	}
+	if !gotReleased.Valid || gotReleased.Int64 != now+2 {
+		t.Errorf("release 后 released_at = %v, want %d", gotReleased, now+2)
+	}
+	if after := countLedger(); after != afterFeed {
+		t.Errorf("release 后 ledger 行数 = %d, want 不变 %d", after, afterFeed)
+	}
+
+	// 5. 不存在的 uuid：UPDATE 影响 0 行 → 报错、账单与余额均不动
+	ghostSt := st
+	ghostSt.UUID = "ghost"
+	ghost := PetOp{
+		UUID: "u-pet-5", Action: "feed", FamilyID: f.familyID, ChildID: f.childID,
+		Delta: -3, BalanceAfter: 64, Pet: ghostSt, CreatedAt: now + 3,
+	}
+	if err := dbs.WithTx(ghost.Apply); err == nil {
+		t.Fatalf("ghost Apply 应报错，实际 nil")
+	} else if !strings.Contains(err.Error(), "影响 0 行") {
+		t.Errorf("ghost 错误文本不含「影响 0 行」: %v", err)
+	}
+	if after := countLedger(); after != afterFeed {
+		t.Errorf("ghost 后 ledger 行数 = %d, want 不变 %d", after, afterFeed)
+	}
+	if err := dbs.Read.QueryRow("SELECT balance FROM users WHERE id=?", f.childID).Scan(&userBal); err != nil {
+		t.Fatalf("查 ghost users: %v", err)
+	}
+	if userBal != 67 {
+		t.Errorf("ghost 后 users.balance = %d, want 不变 67", userBal)
 	}
 }
