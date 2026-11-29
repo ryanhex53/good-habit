@@ -3,10 +3,11 @@
 // - 阈值不在前端推导：hunger / dirt / mood / sick 由服务端给出，进度条只按 hunger / dirt 分级换色；
 //   动作前置条件（饱食 ≤ 60 才能投喂等）与服务端 actDefs 一致，只用来提前禁用按钮。
 // - 台词函数 moodLine / tapLine 每次调用都重新随机：只在状态变化 / 点击时调一次并记进 ref，不直接绑模板。
-// - 领养响应经 applyAdopted 落地：开箱弹窗（Task 11）会在 POST 与这一步之间接入。
+// - 领养：POST 成功 → 开箱揭晓弹窗（PetRevealDialog）→ 弹窗关闭时才 applyAdopted 落地（宠物、余额、−N 浮标一起出现）。
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, errMsg } from '../../api'
 import TickNumber from '../../components/TickNumber.vue'
+import PetRevealDialog from '../../components/pet/PetRevealDialog.vue'
 import PetSprite from '../../components/pet/PetSprite.vue'
 import { RARITY_NAME, SPECIES_LABEL, moodLine, tapLine } from '../../components/pet/catalog'
 import { useDialogs } from '../../composables/useDialogs'
@@ -106,6 +107,9 @@ const canAdopt = computed(
   () => info.value !== null && info.value.balance >= info.value.prices.adopt,
 )
 
+// 开箱揭晓：POST 成功先把整份响应存起来（挂载弹窗），弹窗关闭时再落地
+const reveal = ref<PetActionResp | null>(null)
+
 async function adopt(species: PetSpeciesKey) {
   if (busy.value || !info.value || !canAdopt.value) return
   const name = await dialogs.prompt({
@@ -116,8 +120,7 @@ async function adopt(species: PetSpeciesKey) {
   if (name === null) return
   busy.value = true
   try {
-    const resp = await api<PetActionResp>('POST', '/api/pet/adopt', { species, name })
-    applyAdopted(resp)
+    reveal.value = await api<PetActionResp>('POST', '/api/pet/adopt', { species, name })
   } catch (e) {
     toast.show(errMsg(e))
     load().catch(() => undefined)
@@ -126,7 +129,13 @@ async function adopt(species: PetSpeciesKey) {
   }
 }
 
-// 领养结果落地（开箱弹窗接入后，由弹窗播完再调用这里）
+// 弹窗关闭（按钮 / Esc / 遮罩都走这里）：落地领养结果——宠物不会因为弹窗怎么关而丢
+function finishAdopt() {
+  if (!reveal.value) return
+  applyAdopted(reveal.value)
+  reveal.value = null
+}
+
 function applyAdopted(resp: PetActionResp) {
   if (!info.value) return
   info.value.pet = resp.pet
@@ -450,5 +459,8 @@ const actions = computed(() => {
         </button>
       </div>
     </template>
+
+    <!-- 开箱揭晓：领养 POST 成功后挂载，怎么关都在 finishAdopt 落地 -->
+    <PetRevealDialog v-if="reveal" :pet="reveal.pet" @close="finishAdopt" />
   </div>
 </template>
