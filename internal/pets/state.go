@@ -43,6 +43,8 @@ func NewState(uuid, species, breed, variant, personality, name string, now int64
 		Variant:     variant,
 		Personality: personality,
 		Name:        name,
+		Satiety:     80,
+		Cleanliness: 80,
 		AnchorAt:    now,
 		AdoptedAt:   now,
 	}

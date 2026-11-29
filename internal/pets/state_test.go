@@ -23,6 +23,25 @@ func anchorDerived() Derived {
 		Hunger: 0, Dirt: 0, Mood: "happy", Stage: 0}
 }
 
+func TestNewState(t *testing.T) {
+	st := NewState("u2", "dog", "shiba", "rare", "clingy", "阿黄", A)
+	if st.Satiety != 80 || st.Cleanliness != 80 || st.Growth != 0 || st.Sick {
+		t.Errorf("NewState 初始值: Satiety=%d Cleanliness=%d Growth=%d Sick=%v, want 80/80/0/false",
+			st.Satiety, st.Cleanliness, st.Growth, st.Sick)
+	}
+	if st.AnchorAt != A || st.AdoptedAt != A {
+		t.Errorf("NewState 锚点: AnchorAt=%d AdoptedAt=%d, want 均为 %d", st.AnchorAt, st.AdoptedAt, A)
+	}
+	if st.UUID != "u2" || st.Species != "dog" || st.Breed != "shiba" || st.Variant != "rare" ||
+		st.Personality != "clingy" || st.Name != "阿黄" {
+		t.Errorf("NewState 身份字段: %+v", st)
+	}
+	// 领养一刻即应开心：饱食 / 清洁 80 都在警告线之上，未病、幼崽。
+	if d := Derive(st, A); d.Hunger != 0 || d.Dirt != 0 || d.Sick || d.Mood != "happy" || d.Stage != 0 {
+		t.Errorf("NewState 锚点 Derive: %+v", d)
+	}
+}
+
 func TestDeriveAtAnchor(t *testing.T) {
 	if got := Derive(full(), A); got != anchorDerived() {
 		t.Errorf("Derive(full(), A) = %+v, want %+v", got, anchorDerived())
