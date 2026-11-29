@@ -13,19 +13,20 @@
 | 物种 | 小鸡、小鸭各一种；小猫、小狗**多品种，领养时随机抽** |
 | 数量 | **一次只能养一只**（一种小动物） |
 | 玩法 | 用积分投喂（**成长过程可见**）、洗澡、生病治疗；其余由建造者补充 |
+| 随机特征（2026-11-29 追加） | **同一品种可再次领养，但带随机毛色与随机性格**——"颜色不同、性格不同之类的"，用于提升可玩性、激发再开一只的乐趣 |
 
 其余全部为建造者裁量，已在 §15 逐条列出，审阅时可否决。
 
 ## 1. 意图
 
-转盘抽奖是即时满足：花 5 分、转 4 秒、拿一颗糖。它让孩子愿意攒分，但攒和花之间没有"持续"——抽完就结束了。宠物补上这一段：领养要攒一阵子，养大要**每天回来看一眼**，看一眼就需要积分，需要积分就得去做积分项上的事。对初中、高中的孩子，"把图鉴集齐"是比一颗糖更长线的目标。
+转盘抽奖是即时满足：花 5 分、转 4 秒、拿一颗糖。它让孩子愿意攒分，但攒和花之间没有"持续"——抽完就结束了。宠物补上这一段：领养要攒一阵子，养大要**每天回来看一眼**，看一眼就需要积分，需要积分就得去做积分项上的事。对初中、高中的孩子，"把图鉴集齐"是比一颗糖更长线的目标；而**每次领养都抽出不同的毛色和性格**，让"再开一只"本身就有开盲盒的期待——哪怕是小鸡，下一次也可能是雪白的。
 
 对系统而言，宠物是转盘之外第二个积分出口，并且把"每天打开 app"变成一种习惯，而不是抽完就走。
 
 ## 2. 目标 / 非目标 / 反目标
 
 **目标**
-1. 孩子用积分领养一只宠物（鸡 / 鸭 / 猫 / 狗；猫狗品种随机），一次只养一只，给它取名字。
+1. 孩子用积分领养一只宠物（鸡 / 鸭 / 猫 / 狗；猫狗品种随机），一次只养一只，给它取名字；**每只带随机毛色（含稀有度）与随机性格**，同品种再领也不重样。
 2. 用积分**投喂**、**洗澡**、**治疗**；宠物有饱食度、清洁度、健康三项状态，随时间**自然衰减**， neglected（饿 / 脏持续一段时间）会**生病**，生病要花钱治。
 3. **成长可见**：照料与时间都会累积成长值，宠物经历幼崽 → 少年 → 成年三个阶段，外形随阶段变化。
 4. 养大后可送去「宠物乐园」，然后领养下一只；养过的宠物进**图鉴 / 纪念册**，未抽到的品种显示为剪影。
@@ -53,25 +54,62 @@
 
 ## 4. 产品行为
 
-### 4.1 物种与品种（服务端目录为准，`internal/pets/catalog.go`）
+### 4.1 物种、品种、毛色与性格（服务端目录为准，`internal/pets/catalog.go`）
 
-| key | 名 | 品数 | 品种（key → 名） |
+**物种与品种**：孩子领养时**选物种**；猫 / 狗的品种由服务端 `crypto/rand` **等概率**抽取。
+
+| key | 名 | 品种（key → 名） |
+|---|---|---|
+| `chicken` | 小鸡 | `yellow` 小黄鸡 |
+| `duck` | 小鸭 | `yellow` 小黄鸭 |
+| `cat` | 小猫 | `orange` 橘猫 · `tabby` 狸花猫 · `ragdoll` 布偶猫 · `british` 英短蓝猫 · `calico` 三花猫 |
+| `dog` | 小狗 | `shiba` 柴犬 · `corgi` 柯基 · `golden` 金毛 · `husky` 哈士奇 · `poodle` 泰迪 |
+
+**毛色（每个品种 3 种，带稀有度；领养时按权重抽取，与品种独立）**
+
+| 稀有度 | key | 权重 | 揭晓特效 |
 |---|---|---|---|
-| `chicken` | 小鸡 | 1 | `yellow` 小黄鸡 |
-| `duck` | 小鸭 | 1 | `yellow` 小黄鸭 |
-| `cat` | 小猫 | 5 | `orange` 橘猫 · `tabby` 狸花猫 · `ragdoll` 布偶猫 · `british` 英短蓝猫 · `calico` 三花猫 |
-| `dog` | 小狗 | 5 | `shiba` 柴犬 · `corgi` 柯基 · `golden` 金毛 · `husky` 哈士奇 · `poodle` 泰迪 |
+| 普通 | `common` | 70% | 爱心 |
+| 稀有 | `rare` | 25% | 星星 |
+| 超稀有 | `ultra` | 5% | 彩虹闪光 + 「✨ 超稀有 ✨」横幅 |
 
-- 孩子领养时**选物种**；猫 / 狗的品种由服务端 `crypto/rand` **等概率**抽取，响应里才知道是什么（前端做"纸箱摇一摇 → 打开"的揭晓动画）。
-- 前端只按 `species`/`breed` key 画形象（`web/src/components/pet/catalog.ts`），显示名一律取服务端响应，避免两边文案漂移。
+| 品种 | 普通 | 稀有 | 超稀有 |
+|---|---|---|---|
+| 小黄鸡 | 小黄 | 雪白 | 褐冠 |
+| 小黄鸭 | 鹅黄 | 纯白 | 麻灰 |
+| 橘猫 | 橘色 | 奶油 | 焦糖 |
+| 狸花猫 | 标准狸花 | 银狸花 | 金狸花 |
+| 布偶猫 | 海豹重点 | 蓝重点 | 火焰重点 |
+| 英短蓝猫 | 蓝猫 | 银渐层 | 乳色 |
+| 三花猫 | 三花 | 玳瑁 | 蓝乳三花 |
+| 柴犬 | 赤柴 | 黑柴 | 白柴 |
+| 柯基 | 红白 | 三色 | 貂色 |
+| 金毛 | 金黄 | 奶油 | 枫叶红 |
+| 哈士奇 | 黑白 | 灰白 | 纯白 |
+| 泰迪 | 棕色 | 灰色 | 香槟 |
+
+**性格（6 种，等概率；每种恰好改一个数值参数，只有好处、没有坏处——不会抽到"废宠"）**
+
+| key | 名 | 效果（默认值） | 给孩子看的一句话 |
+|---|---|---|---|
+| `glutton` | 贪吃 | 投喂 +60 饱食（40） | 吃得多，一顿顶两顿 |
+| `lively` | 活泼 | 被动成长每 90 分钟 +1（120 分钟） | 自己也会长，养大更快 |
+| `tidy` | 爱干净 | 清洁度 96 小时才降到 0（72） | 不容易脏，少洗澡 |
+| `tough` | 皮实 | 生病宽限 24 小时（12） | 更能扛，不容易病 |
+| `clingy` | 粘人 | 投喂 / 洗澡 / 治疗各额外 +2 成长（0） | 多陪它，它长得更快 |
+| `calm` | 淡定 | 饱食度 64 小时才降到 0（48） | 不慌不忙，不容易饿 |
+
+- 品种、毛色、性格都在领养那一刻由服务端抽定并**永久记录**（`pets.breed / variant / personality`），进纪念册；改名不改它们。
+- 前端只按 `species` / `breed` / `variant` key 画形象（`web/src/components/pet/catalog.ts`），显示名一律取服务端响应，避免两边文案漂移。
+- 性格决定台词风格（§5）：贪吃念叨吃的、活泼想玩、粘人想陪……状态台词（饿 / 脏 / 病）优先级更高。
 
 ### 4.2 三项状态与时间规则（全部惰性计算，§6）
 
-| 状态 | 范围 | 随时间 | 恢复手段 |
+| 状态 | 范围 | 随时间（默认值；性格可改其一） | 恢复手段 |
 |---|---|---|---|
-| 饱食度 `satiety` | 0–100 | 48 小时从 100 降到 0 | 投喂 +40（上限 100） |
-| 清洁度 `cleanliness` | 0–100 | 72 小时从 100 降到 0 | 洗澡 → 100 |
-| 生病 `sick` | 是 / 否 | 饱食度或清洁度**触及 0 之后再过 12 小时**即生病（确定性，无随机） | 治疗 |
+| 饱食度 `satiety` | 0–100 | 48 小时从 100 降到 0（`calm` 64h） | 投喂 +40（上限 100；`glutton` +60） |
+| 清洁度 `cleanliness` | 0–100 | 72 小时从 100 降到 0（`tidy` 96h） | 洗澡 → 100 |
+| 生病 `sick` | 是 / 否 | 饱食度或清洁度**触及 0 之后再过 12 小时**即生病（确定性，无随机；`tough` 24h） | 治疗 |
 
 - **生病只会由"持续忽视"触发**，且触发前界面上一定早已出现警告。警告阈值（与 `mood` 一样由服务端判定并随响应下发，前端不自行推导）：
 
@@ -94,8 +132,10 @@
 | 投喂一次 | +4 |
 | 洗澡一次 | +3 |
 | 治疗一次 | +2 |
-| 时间流逝（未生病时） | 每 2 小时 +1（惰性结算） |
+| 时间流逝（未生病时） | 每 2 小时 +1（惰性结算；`lively` 每 90 分钟） |
 | 生病期间 | **停止** |
+
+- `clingy` 性格：上表三种照料各**额外 +2**。
 
 | 阶段 `stage` | 成长值 | 名 |
 |---|---|---|
@@ -110,10 +150,10 @@
 
 | 动作 | 默认价 | 前置条件（否则 409） | 效果 |
 |---|---|---|---|
-| 领养 `adopt` | 30 | 当前无宠物（`pet_exists`）；余额够；物种合法；名字合法 | 建档；猫狗抽品种 |
-| 投喂 `feed` | 3 | 有宠物（`no_pet`）；饱食度 ≤ 60（`already_full`）；余额够 | 饱食 +40、成长 +4 |
-| 洗澡 `bath` | 2 | 有宠物；清洁度 ≤ 60（`already_clean`）；余额够 | 清洁 = 100、成长 +3 |
-| 治疗 `treat` | 5 | 有宠物；正在生病（`not_sick`）；余额够 | 解除生病、成长 +2 |
+| 领养 `adopt` | 30 | 当前无宠物（`pet_exists`）；余额够；物种合法；名字合法 | 建档；猫狗抽品种；**按权重抽毛色（70/25/5）、等概率抽性格** |
+| 投喂 `feed` | 3 | 有宠物（`no_pet`）；饱食度 ≤ 60（`already_full`）；余额够 | 饱食 +40（`glutton` +60）、成长 +4（`clingy` +2） |
+| 洗澡 `bath` | 2 | 有宠物；清洁度 ≤ 60（`already_clean`）；余额够 | 清洁 = 100、成长 +3（`clingy` +2） |
+| 治疗 `treat` | 5 | 有宠物；正在生病（`not_sick`）；余额够 | 解除生病、成长 +2（`clingy` +2） |
 | 改名 `rename` | 免费 | 有宠物；名字合法 | 无账单行 |
 | 送去乐园 `release` | 免费 | 有宠物 | 宠物归档进图鉴；可领养下一只；无账单行 |
 
@@ -131,8 +171,8 @@
 
 ### 4.6 图鉴与纪念册
 
-- **图鉴**：12 格（1 鸡 + 1 鸭 + 5 猫 + 5 狗）。该孩子养过（含正在养）的品种显示形象与名字，否则显示暗色剪影与「???」。每个品种记录该孩子所有个体到达过的**最高阶段**（`bestStage`）：养到过成年的品种加「养到成年」小标记——这是"任何阶段都可送走"之下保留"养大"动力的方式（2026-11-29 用户确认此规则）。
-- **纪念册**：已送去乐园的宠物，按送走时间倒序：名字、物种（品种）、到达阶段、一共养了几天。
+- **图鉴按「品种 × 毛色」收集（12 品种 × 3 毛色 = 36 格）**，按品种分行、每行三个毛色槽：该孩子养过（含正在养）的毛色显示形象与毛色名，否则显示暗色剪影与「???」；超稀有槽带 ✨ 角标。每个毛色记录该孩子所有个体到达过的**最高阶段**（`bestStage`）：养到过成年的加「养到成年」小标记——这是"任何阶段都可送走"之下保留"养大"动力的方式（2026-11-29 用户确认此规则）。
+- **纪念册**：已送去乐园的宠物，按送走时间倒序：名字、物种（品种 · 毛色 · 稀有度）、性格、到达阶段、一共养了几天。
 
 ### 4.7 家长端
 
@@ -143,39 +183,41 @@
 
 **孩子端 `/kid/pet`（新增底部 Tab「宠物」，四格）**
 
-- **无宠物**：顶部积分行；四张物种卡（形象 + 名 + 领养价；猫狗卡标「随机品种」并列出可能抽到的品种名），余额不够的卡片置灰。点卡 → 取名弹窗 → 纸箱摇动约 1.2 秒 → 打开揭晓形象 + 「是 {品种名}！」。
+- **无宠物**：顶部积分行；四张物种卡（形象 + 名 + 领养价；猫狗卡标「随机品种」并列出可能抽到的品种名；所有卡都标「随机毛色 · 随机性格」），余额不够的卡片置灰。点卡 → 取名弹窗 → 纸箱摇动约 1.2 秒 → 打开揭晓：形象 + 「是 {品种名} · {毛色名}！」，按稀有度出特效（爱心 / 星星 / 彩虹闪光 + 「✨ 超稀有 ✨」）→ 再展示性格卡「{性格名}：{一句话}」。
 - **有宠物**：
   - 顶部积分行（与转盘页同款，扣分时飘出 −N）。
-  - 舞台：暖色渐变纸面 + 草地弧线，宠物形象居中（约 220px），上方气泡显示状态台词；**点一下宠物**有随机回应 + 爱心（纯前端，不请求服务端）。
-  - 名字 + 阶段（「小白 · 少年」）+ 品种小字；名字旁可改名。
+  - 舞台：暖色渐变纸面 + 草地弧线，宠物形象居中（约 220px，按 `breed + variant` 配色），上方气泡显示状态台词；**点一下宠物**有随机回应 + 爱心（纯前端，不请求服务端）。
+  - 名字 + 阶段（「小白 · 少年」）+ 品种小字（「赤柴 · 稀有」）；名字旁可改名；**性格胶囊**「活泼 · 自己也会长」。
   - 三条进度条：饱食、清洁、成长（成长条标出三个阶段刻度）。生病时舞台上方出现醒目的「生病了」提示条。
   - 动作区：投喂 / 洗澡 / 治疗 三个大按钮（显示价格；前置条件不满足时禁用并在下方说明，如「吃饱啦」）。
   - 底部小按钮：「图鉴」「送去宠物乐园」。
-- **状态台词**（按优先级：生病 > 饿 > 脏 > 开心），带物种口癖：鸡「叽叽」、鸭「嘎嘎」、猫「喵～」、狗「汪汪」。
+- **状态台词**（按优先级：生病 > 饿 > 脏 > 开心），带物种口癖（鸡「叽叽」、鸭「嘎嘎」、猫「喵～」、狗「汪汪」）与**性格风格**（贪吃念叨吃的、活泼想玩、爱干净在意毛、皮实不怕、粘人想陪、淡定慢悠悠）。
 - **首页**：余额卡下方增加宠物卡——有宠物：小图 + 名字阶段 + 状态点（饿 / 脏 / 病）→ 点进宠物页；无宠物：四只小形象 + 「领养一只宠物吧 · 30 分」。
 - **成长里程碑**：任一动作响应里阶段提升 → toast「🎉 小白 长成少年啦！」+ 形象爱心动画。
 
 **家长端**：奖品页加宠物定价区；总览孩子卡加宠物行；账单行识别 `pet` 类型。
 
-**形象（`PetSprite.vue`，内联 SVG）**：扁平圆角风格，四个物种共用"头 + 身 + 眼 + 腮红"骨架，按品种换配色 / 耳形 / 尾形 / 花纹，按阶段改头身比。状态叠加：脏 → 身上污渍块（很脏再加异味波纹）；饿 → 半闭眼 + 「咕噜…」气泡；病 → 眼睛变"><"、汗滴、整体降饱和；开心 / 被点 → "^^" 眼 + 飘爱心。待机呼吸、眨眼为 CSS 动画，受 `prefers-reduced-motion` 压制（全局已有）。
+**形象（`PetSprite.vue`，内联 SVG）**：扁平圆角风格，四个物种共用"头 + 身 + 眼 + 腮红"骨架，按品种换耳形 / 尾形 / 花纹，按 `breed + variant` 换配色（每品种三套调色板：体色 / 肚色 / 花纹色 / 耳内色），按阶段改头身比。状态叠加：脏 → 身上污渍块（很脏再加异味波纹）；饿 → 半闭眼 + 「咕噜…」气泡；病 → 眼睛变"><"、汗滴、整体降饱和；开心 / 被点 → "^^" 眼 + 飘爱心。待机呼吸、眨眼为 CSS 动画，受 `prefers-reduced-motion` 压制（全局已有）。
 
 ## 6. 架构
 
 ### 6.1 状态模型：锚点 + 惰性推导
 
-宠物行只存**锚点**：`growth, satiety, cleanliness, sick, anchor_at`。任意时刻 `t` 的状态由纯函数 `pets.Derive(state, t)` 推导（`internal/pets`，无 IO，全部单测）：
+宠物行只存**锚点**：`growth, satiety, cleanliness, sick, anchor_at`（品种 / 毛色 / 性格为固定属性）。任意时刻 `t` 的状态由纯函数 `pets.Derive(state, t)` 推导（`internal/pets`，无 IO，全部单测）；衰减速度、投喂量、被动成长间隔、生病宽限、照料加成来自**性格档案** `Profile`（默认值 + 性格覆盖其一）：
 
 ```
 elapsed      = max(0, t - anchor_at)
-satiety(t)   = max(0, satiety - elapsed*100/48h)          // 整除向下取整
-clean(t)     = max(0, cleanliness - elapsed*100/72h)
-tz_s         = anchor_at + satiety*48h/100                  // 饱食触 0 的时刻
-tz_c         = anchor_at + cleanliness*72h/100              // 清洁触 0 的时刻
-T            = min(tz_s, tz_c) + 12h                        // 生病时刻
+satiety(t)   = max(0, satiety - elapsed*100/SatietyDecayMs)      // 默认 48h；整除向下取整
+clean(t)     = max(0, cleanliness - elapsed*100/CleanDecayMs)    // 默认 72h
+tz_s         = anchor_at + satiety*SatietyDecayMs/100            // 饱食触 0 的时刻
+tz_c         = anchor_at + cleanliness*CleanDecayMs/100          // 清洁触 0 的时刻
+T            = min(tz_s, tz_c) + SickGraceMs                      // 生病时刻，默认 12h
 sick(t)      = sick || (anchor_at < T <= t)
 healthyMs    = sick ? 0 : sick(t) ? T - anchor_at : elapsed
-growth(t)    = min(180, growth + healthyMs/2h)
+growth(t)    = min(180, growth + healthyMs/PassiveMs)             // PassiveMs 默认 2h
 stage        = growth(t) >= 180 ? 2 : growth(t) >= 60 ? 1 : 0
+hunger       = satiety(t) < 15 ? 2 : satiety(t) < 40 ? 1 : 0     // dirt 同理按 clean(t)
+mood         = sick ? "sick" : hunger>0 ? "hungry" : dirt>0 ? "dirty" : "happy"
 ```
 
 - **读不写库**：`GET /api/pet` 纯计算。**动作即重锚**：每个动作在 `child.mu` 内先 `Derive(now)`，校验、扣分、应用效果，然后把推导值 + 效果写回为新的锚点（`anchor_at = now`），再入队落盘。
@@ -214,7 +256,7 @@ stage        = growth(t) >= 180 ? 2 : growth(t) >= 60 ? 1 : 0
 | PATCH | `/api/pet` | child | `{name}` 改名 → `{pet}` |
 | POST | `/api/pet/release` | child | 无 body → 先 `Flush` 屏障再响应 `{pet: null, balance}`（前端随后重取 collection，确保看到刚入队的归档） |
 | GET / PUT | `/api/pet-config` | parent | `{adopt, feed, bath, treat}`，各 1–999；PUT 后 `reloadFamily` |
-| GET | `/api/overview` | parent | 每个孩子增加 `pet: {name, species, breed, stage, stageName, sick} \| null` |
+| GET | `/api/overview` | parent | 每个孩子增加 `pet: {name, species, breed, variant, variantName, rarity, personalityName, stage, stageName, sick} \| null` |
 | GET | `/api/ledger` | 双角色 | 行增加 `petAction` |
 
 - 错误码：`pet_exists` `no_pet` `already_full` `already_clean` `not_sick` `invalid_name` `bad_species` `invalid_cost`，复用 `insufficient_points` `rate_limited`。
@@ -224,8 +266,10 @@ stage        = growth(t) >= 180 ? 2 : growth(t) >= 60 ? 1 : 0
 
 ```jsonc
 // PetView（阈值判定全部在服务端；前端只按 hunger/dirt 级别叠加外观）
-{ "uuid", "species", "speciesName", "breed", "breedName", "name",
-  "growth", "growthMax": 180, "stage", "stageName",
+{ "uuid", "species", "speciesName", "breed", "breedName",
+  "variant", "variantName", "rarity": 0,           // rarity 0 普通 / 1 稀有 / 2 超稀有
+  "personality", "personalityName", "personalityDesc",
+  "name", "growth", "growthMax": 180, "stage", "stageName",
   "satiety", "cleanliness", "sick",
   "hunger": 0, "dirt": 0,            // 0 正常 / 1 警告(<40) / 2 严重(<15)
   "mood": "sick|hungry|dirty|happy", // 优先级 sick > hungry > dirty > happy
@@ -236,8 +280,11 @@ stage        = growth(t) >= 180 ? 2 : growth(t) >= 60 ? 1 : 0
 
 // GET /api/pet/collection
 { "catalog": [ { "key": "cat", "name": "小猫",
-                 "breeds": [ { "key": "orange", "name": "橘猫", "discovered": true, "bestStage": 2 } ] } ],
+                 "breeds": [ { "key": "shiba", "name": "柴犬",
+                               "variants": [ { "key": "common", "name": "赤柴", "rarity": 0,
+                                               "discovered": true, "bestStage": 2 } ] } ] } ],
   "album": [ { "uuid", "name", "species", "speciesName", "breed", "breedName",
+               "variant", "variantName", "rarity", "personality", "personalityName",
                "growth", "stage", "stageName", "adoptedAt", "releasedAt" } ] }
 
 // POST /api/pet/{adopt,feed,bath,treat}
@@ -262,6 +309,8 @@ CREATE TABLE pets (
   child_id INTEGER NOT NULL REFERENCES users(id),
   species TEXT NOT NULL CHECK (species IN ('chicken','duck','cat','dog')),
   breed TEXT NOT NULL,
+  variant TEXT NOT NULL,                  -- 毛色 key：common / rare / ultra
+  personality TEXT NOT NULL,              -- 性格 key（§4.1 六种）
   name TEXT NOT NULL,
   growth INTEGER NOT NULL DEFAULT 0,       -- 锚点时刻的成长值
   satiety INTEGER NOT NULL DEFAULT 80,     -- 锚点时刻的饱食度 0–100
@@ -290,11 +339,11 @@ CREATE INDEX idx_pets_child ON pets(child_id, id);
 
 ## 9. 测试策略
 
-- **`internal/pets`（纯函数）**：衰减取整与 0 下限；时钟倒退；生病窗口边界（`T-1ms` 未病 / `T` 病）；锚点已 0 时的 `T = anchor+12h`；生病期间被动成长停止、窗口内中途生病的 `healthyMs = T - anchor`；成长封顶 180 与阶段切换点；目录：每物种 ≥ 1 品种、鸡鸭恰 1、猫狗 ≥ 2、key 唯一；名字校验（空白 / 9 字 / 控制字符 / emoji 码点计 1）。
+- **`internal/pets`（纯函数）**：衰减取整与 0 下限；时钟倒退；生病窗口边界（`T-1ms` 未病 / `T` 病）；锚点已 0 时的 `T = anchor+12h`；生病期间被动成长停止、窗口内中途生病的 `healthyMs = T - anchor`；成长封顶 180 与阶段切换点；`hunger` / `dirt` / `mood` 阈值。**性格档案**：六种各恰好覆盖一个参数、其余等于默认；每种性格至少一条 `Derive` 断言证明其效果（如 `calm` 64h 后饱食才归零、`tough` 24h 宽限、`lively` 90 分钟 +1）。**目录**：每物种 ≥ 1 品种、鸡鸭恰 1、猫狗 ≥ 2；每品种恰 3 个毛色且稀有度恰为 0/1/2；6 种性格；所有 key 唯一。**抽取**：`DrawVariant` 10 000 次的超稀有占比在 5% ± 1.5%；`DrawBreed` / `DrawPersonality` 每种都出现。名字校验（空白 / 9 字 / 控制字符 / emoji 码点计 1）。
 - **`internal/ledger`**：`PetOp` adopt 插入与 UPDATE 路径；账单行 `kind/pet_action/note/user_agent`；改名 / 送去乐园不写账单行；**UPDATE 影响 0 行必须返回错误**（§6.3）。
 - **`internal/db`**：迁移计数 3 → 4（改既有三处断言）；新增"旧行存活重建"测试（§6.4，含自增 id 继续递增）；**部分唯一索引**：同一孩子两只未归档宠物 → 约束错误，归档一只后可再插入。另用仓库根目录的真实 `good-habit.db` 副本跑一次升级冒烟（手工，不入库）。注意 `app.go` 实际是先 `db.Open` 再 `Migrate`（与原设计 §6.7 的描述不同），测试不要假设读池在迁移之后才打开。
 - **`internal/store`**：`LoadAll` 恢复 `Pet` 与四项价格。
-- **`internal/httpapi` / `internal/app` 旅程**：无宠物 GET → 领养鸡（扣分、账单 `pet`）→ 再领养 409 `pet_exists` → 投喂 → 再投喂 409 `already_full` → 洗澡 409 `already_clean` → 治疗 409 `not_sick` → 改名 → 送去乐园 → GET collection：图鉴 discovered/bestStage + 纪念册 1 条 → 领养猫品种 ∈ 目录 → `Shutdown` 后 `New` 重启 GET 仍在；家长 `PUT /api/pet-config` 校验与生效；总览含 `pet`；账单 GET 含 `petAction`；余额链与 SUM 不变量全程断言。
+- **`internal/httpapi` / `internal/app` 旅程**：无宠物 GET → 领养鸡（扣分、账单 `pet`；响应的 `breed`/`variant`/`personality` 均在目录内）→ 再领养 409 `pet_exists` → 投喂 → 再投喂 409 `already_full` → 洗澡 409 `already_clean` → 治疗 409 `not_sick` → 改名 → 送去乐园 → GET collection：图鉴按品种 × 毛色 discovered/bestStage 正确、纪念册 1 条含毛色与性格 → 领养猫品种 ∈ 目录 → `Shutdown` 后 `New` 重启 GET 仍在；家长 `PUT /api/pet-config` 校验与生效；总览含 `pet`；账单 GET 含 `petAction`；余额链与 SUM 不变量全程断言。
 - **真实生病路径（端到端）**：领养后在测试里把内存锚点回拨 60h（持 `child.mu` 改 `Pet.AnchorAt`）→ GET 显示 `sick`、`hunger=2` → 投喂**不**解除生病 → 治疗解除、成长 +2、账单一行 → 再把锚点回拨 12h+（饱食仍 0）→ 再次生病。
 - **算子丢弃自洽**：`PetOp` 对不存在的 uuid 返回错误；用真实 `writer` 注入一个必失败算子后跟一个 feed 算子 → Flush 后 ledger 无 feed 行、`users.balance` 未扣。
 - **混合并发**：同一孩子上 earn / draw / pet 动作并发（`-race` 在 Linux/CI 跑，Windows 本地不带 race 也跑）→ Flush 后账单链自洽、`SUM = users.balance = 内存余额`、宠物状态锚点单调前进。
@@ -307,7 +356,7 @@ CREATE INDEX idx_pets_child ON pets(child_id, id);
 
 ## 11. 后续可选（本次不做，留给用户决定）
 
-配饰 / 衣服（第二个积分去向 + 个性化）、每日「陪玩」（低成本日常仪式）、宠物技能 / 小游戏、成就与称号、多孩子宠物互访、家长"奖励零食"道具。每一项都能在现有锚点模型上增量叠加。
+配饰 / 衣服（第二个积分去向 + 个性化）、随机**花纹标记**（在毛色之上再叠一层：白袜子、星形斑等）、每日「陪玩」（低成本日常仪式）、宠物技能 / 小游戏、成就与称号、多孩子宠物互访、家长"奖励零食"道具。每一项都能在现有锚点模型上增量叠加。
 
 ## 15. 决策归属清单
 
@@ -321,12 +370,13 @@ CREATE INDEX idx_pets_child ON pets(child_id, id);
 5. 默认价格 30 / 3 / 2 / 5，家长可调 1–999。
 6. 投喂 / 洗澡前置上限 60，防刷成长。
 7. 猫狗各 5 个品种（§4.1），鸡鸭各 1。
-8. 送去乐园任何阶段可做（用户 2026-11-29 确认）；图鉴 + 纪念册作为长线目标，图鉴以 `bestStage` 标记「养到成年」。
-9. 宠物写入全部走组提交队列；以 uuid 为主标识。
-10. 重建 ledger 表以增加 `pet` 类型与 `pet_action` 列。
-11. 家长端定价放在「奖品与定价」页；不做功能总开关。
-12. 形象用手绘参数化 SVG（`PetSprite.vue`），不用 emoji、不用位图。
-13. 孩子端第四个底部 Tab「宠物」；首页加宠物卡。
+8. **随机特征**（用户 2026-11-29 追加）：每品种 3 种毛色，权重 70 / 25 / 5；6 种性格等概率，每种只改一个数值参数、只有好处；图鉴按品种 × 毛色 36 格收集。
+9. 送去乐园任何阶段可做（用户 2026-11-29 确认）；图鉴 + 纪念册作为长线目标，图鉴以 `bestStage` 标记「养到成年」。
+10. 宠物写入全部走组提交队列；以 uuid 为主标识。
+11. 重建 ledger 表以增加 `pet` 类型与 `pet_action` 列。
+12. 家长端定价放在「奖品与定价」页；不做功能总开关。
+13. 形象用手绘参数化 SVG（`PetSprite.vue`），不用 emoji、不用位图。
+14. 孩子端第四个底部 Tab「宠物」；首页加宠物卡。
 
 ## 评审采纳记录（2026-11-29 builder check，8 项全部定案）
 
