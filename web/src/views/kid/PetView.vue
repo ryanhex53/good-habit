@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 孩子端宠物页：无宠物 → 四张物种卡领养；有宠物 → 舞台 + 名字/性格 + 三条进度条 + 投喂 / 洗澡 / 治疗。
+// 孩子端宠物页：无宠物 → 四张物种卡领养；有宠物 → 舞台 + 名字/性格 + 三条进度条 + 投喂 / 洗澡 / 治疗 + 图鉴 / 送去乐园。
 // - 阈值不在前端推导：hunger / dirt / mood / sick 由服务端给出，进度条只按 hunger / dirt 分级换色；
 //   动作前置条件（饱食 ≤ 60 才能投喂等）与服务端 actDefs 一致，只用来提前禁用按钮。
 // - 台词函数 moodLine / tapLine 每次调用都重新随机：只在状态变化 / 点击时调一次并记进 ref，不直接绑模板。
@@ -7,6 +7,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, errMsg } from '../../api'
 import TickNumber from '../../components/TickNumber.vue'
+import PetCollectionDialog from '../../components/pet/PetCollectionDialog.vue'
 import PetRevealDialog from '../../components/pet/PetRevealDialog.vue'
 import PetSprite from '../../components/pet/PetSprite.vue'
 import { RARITY_NAME, SPECIES_LABEL, moodLine, tapLine } from '../../components/pet/catalog'
@@ -14,6 +15,7 @@ import { useDialogs } from '../../composables/useDialogs'
 import { useToast } from '../../composables/useToast'
 import type {
   PetActionResp,
+  PetCollection,
   PetInfo,
   PetReleaseResp,
   PetRenameResp,
@@ -205,6 +207,7 @@ async function release() {
     if (!info.value) return
     info.value.pet = null
     info.value.balance = r.balance
+    collection.value = null // 图鉴会变（纪念册多一条、那一格的阶段定格）：下次打开重拉
   } catch (e) {
     toast.show(errMsg(e))
     load().catch(() => undefined)
@@ -213,8 +216,25 @@ async function release() {
   }
 }
 
-// 图鉴弹窗：Task 12 接入
-function openCollection(): void {}
+// ---- 图鉴 + 纪念册：首次打开才拉 /api/pet/collection，之后复用；送走一只后置空（见 release）----
+const collection = ref<PetCollection | null>(null)
+const showCollection = ref(false)
+
+async function openCollection() {
+  if (busy.value) return
+  if (!collection.value) {
+    busy.value = true
+    try {
+      collection.value = await api<PetCollection>('GET', '/api/pet/collection')
+    } catch (e) {
+      toast.show(errMsg(e))
+      return
+    } finally {
+      busy.value = false
+    }
+  }
+  showCollection.value = true
+}
 
 // 点一下宠物：随机回应 + 开心 1.2 秒；回应停留几秒后气泡回到状态台词
 function onTap() {
@@ -462,5 +482,12 @@ const actions = computed(() => {
 
     <!-- 开箱揭晓：领养 POST 成功后挂载，怎么关都在 finishAdopt 落地 -->
     <PetRevealDialog v-if="reveal" :pet="reveal.pet" @close="finishAdopt" />
+
+    <!-- 图鉴 + 纪念册 -->
+    <PetCollectionDialog
+      v-if="showCollection && collection"
+      :collection="collection"
+      @close="showCollection = false"
+    />
   </div>
 </template>
