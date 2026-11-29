@@ -174,6 +174,7 @@ async function rename() {
     if (info.value) info.value.pet = resp.pet
   } catch (e) {
     toast.show(errMsg(e))
+    load().catch(() => undefined) // 陈旧标签页（别处已送走）→ 重取，别留着旧名字
   } finally {
     busy.value = false
   }
@@ -325,7 +326,8 @@ const actions = computed(() => {
           >
             随机品种
           </span>
-          <PetSprite :species="sp.key" :breed="sp.breed" variant="common" :stage="0" :size="96" backdrop />
+          <!-- 卡片文字已有物种名，形象不重复报读 -->
+          <PetSprite :species="sp.key" :breed="sp.breed" variant="common" :stage="0" :size="96" alt="" backdrop />
           <span class="text-base font-semibold">{{ SPECIES_LABEL[sp.key] }}</span>
           <span class="text-sm" :class="canAdopt ? 'text-brand-ink' : 'text-error'">
             {{ canAdopt ? `${info.prices.adopt} 分` : '积分不够' }}
@@ -348,21 +350,28 @@ const actions = computed(() => {
           {{ tapText || moodText }}
         </p>
         <div class="flex justify-center pt-10 pb-6">
-          <PetSprite
-            ref="sprite"
-            :species="pet.species"
-            :breed="pet.breed"
-            :variant="pet.variant"
-            :stage="pet.stage"
-            :hunger="pet.hunger"
-            :dirt="pet.dirt"
-            :sick="pet.sick"
-            :happy="happy && !pet.sick"
-            :size="220"
-            :alt="pet.name"
-            class="cursor-pointer"
+          <!-- 点击目标包一层原生按钮（不用 daisyUI btn）：清掉 appearance / 边框 / 底色 / 内边距，
+               视觉上只剩形象；键盘 Tab 到它按 Enter / 空格也能摸。弹跳动画仍加在里面的 svg 上 -->
+          <button
+            type="button"
+            class="cursor-pointer appearance-none rounded-full border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary"
+            :aria-label="`摸摸${pet.name}`"
             @click="onTap"
-          />
+          >
+            <PetSprite
+              ref="sprite"
+              :species="pet.species"
+              :breed="pet.breed"
+              :variant="pet.variant"
+              :stage="pet.stage"
+              :hunger="pet.hunger"
+              :dirt="pet.dirt"
+              :sick="pet.sick"
+              :happy="happy && !pet.sick"
+              :size="220"
+              :alt="pet.name"
+            />
+          </button>
         </div>
       </section>
 
@@ -375,6 +384,7 @@ const actions = computed(() => {
           <button
             type="button"
             class="btn btn-ghost btn-xs max-lg:btn-md max-lg:min-h-11 max-lg:text-sm"
+            :disabled="busy"
             @click="rename"
           >
             改名
@@ -432,8 +442,12 @@ const actions = computed(() => {
       </div>
 
       <div class="flex justify-center gap-2">
-        <button type="button" class="btn btn-ghost max-lg:btn-lg" @click="openCollection">图鉴</button>
-        <button type="button" class="btn btn-ghost max-lg:btn-lg" @click="release">送去宠物乐园</button>
+        <button type="button" class="btn btn-ghost max-lg:btn-lg" :disabled="busy" @click="openCollection">
+          图鉴
+        </button>
+        <button type="button" class="btn btn-ghost max-lg:btn-lg" :disabled="busy" @click="release">
+          送去宠物乐园
+        </button>
       </div>
     </template>
   </div>
