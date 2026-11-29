@@ -6,6 +6,8 @@ package store
 import (
 	"sync"
 	"sync/atomic"
+
+	"good-habit/internal/pets"
 )
 
 // RewardItem 是内存快照里的积分项（active-only）。ChildIDs 为空 = 对所有孩子生效。
@@ -43,6 +45,8 @@ type FamilyConfig struct {
 	Prizes     []Prize
 	SingleCost int64
 	DoubleCost int64
+	// 宠物定价（家长可调，各 1–999）
+	PetAdoptCost, PetFeedCost, PetBathCost, PetTreatCost int64
 }
 
 // Session 是内存会话。TokenHash 是持久身份（DB 主键）；
@@ -60,10 +64,11 @@ type Session struct {
 // 的"检查+变更+入队"必须在 mu 内原子完成（由 httpapi 层遵守）。
 type ChildAcct struct {
 	mu              sync.Mutex
-	Balance         int64  // 内存权威余额，可能领先 DB 一个提交窗口
-	PendingUUID     string // 双抽待选局（至多一局；空 = 无）
-	PendingDeadline int64  // 48h 超时（Unix 毫秒）
-	Unfulfilled     int64  // 已中奖待发放数（家长总览用）
+	Balance         int64       // 内存权威余额，可能领先 DB 一个提交窗口
+	PendingUUID     string      // 双抽待选局（至多一局；空 = 无）
+	PendingDeadline int64       // 48h 超时（Unix 毫秒）
+	Unfulfilled     int64       // 已中奖待发放数（家长总览用）
+	Pet             *pets.State // 当前宠物（至多一只）；nil = 无宠物；在 mu 内读写
 }
 
 // Lock 拿到孩子互斥锁；热路径写余额/待选态的唯一入口。

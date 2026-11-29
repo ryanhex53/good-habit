@@ -219,7 +219,7 @@ func (s *server) handleChildUpdate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
-// hydrateChild 从 DB 重建孩子的内存热状态（余额/待选局/待发放数）。
+// hydrateChild 从 DB 重建孩子的内存热状态（余额/待选局/待发放数/当前宠物）。
 // 使用场景：恢复启用（停用期间无任何写入，DB 为唯一权威）。
 func (s *server) hydrateChild(childID int64) {
 	var bal int64
@@ -241,12 +241,17 @@ func (s *server) hydrateChild(childID int64) {
 
 	c := s.deps.Store.Child(childID)
 	c.Lock()
-	defer c.Unlock()
 	c.Balance = bal
 	c.Unfulfilled = unful
 	c.PendingUUID = pendUUID
 	c.PendingDeadline = 0
 	if pendDeadline.Valid {
 		c.PendingDeadline = pendDeadline.Int64
+	}
+	c.Unlock()
+
+	// 水化当前宠物：LoadPet 自己加孩子锁，必须在解锁后调用；失败只记日志，不阻塞恢复启用。
+	if err := s.deps.Store.LoadPet(s.deps.DBs, childID); err != nil {
+		slog.Error("水化宠物状态失败", "err", err, "child_id", childID)
 	}
 }

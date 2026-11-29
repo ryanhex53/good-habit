@@ -7,14 +7,19 @@ import (
 	"time"
 
 	"good-habit/internal/db"
+	"good-habit/internal/pets"
 )
 
 // LoadAll 启动时从 DB 重建全部内存态（设计文档 §6.7）：
 //  1. active 孩子余额：users.balance 与账单 SUM 对账，不一致以账单为准（WithTx 修复 + 警告日志）；
 //  2. 未过期会话（联 users 过滤已停用账号）；
-//  3. 逐家庭配置快照（active 积分项/奖品按 sort + 定价）。
+//  3. 逐家庭配置快照（active 积分项/奖品按 sort + 定价）；
+//  4. 全部未归档宠物挂到孩子账户（ChildAcct.Pet）。
 func (s *Store) LoadAll(dbs *db.DBs) error {
 	if err := s.loadChildren(dbs); err != nil {
+		return err
+	}
+	if err := s.loadPets(dbs); err != nil {
 		return err
 	}
 	if err := s.loadSessions(dbs); err != nil {
@@ -148,6 +153,70 @@ func (s *Store) loadChildren(dbs *db.DBs) error {
 	return nil
 }
 
+// loadPets 启动时把全部未归档宠物挂到已存在的孩子账户（规则保证每孩子至多一只）。
+func (s *Store) loadPets(dbs *db.DBs) error {
+	rows, err := dbs.Read.Query(
+		"SELECT uuid, child_id, species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at FROM pets WHERE released_at IS NULL ORDER BY id")
+	if err != nil {
+		return fmt.Errorf("查未归档宠物: %w", err)
+	}
+	type rowT struct {
+		st      pets.State
+		childID int64
+	}
+	var rowsData []rowT
+	for rows.Next() {
+		var r rowT
+		var sick int64
+		if err := rows.Scan(&r.st.UUID, &r.childID, &r.st.Species, &r.st.Breed, &r.st.Variant, &r.st.Personality, &r.st.Name,
+			&r.st.Growth, &r.st.Satiety, &r.st.Cleanliness, &sick, &r.st.AnchorAt, &r.st.AdoptedAt); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan 宠物: %w", err)
+		}
+		r.st.Sick = sick == 1
+		rowsData = append(rowsData, r)
+	}
+	rows.Close()
+	for i := range rowsData {
+		v, ok := s.children.Load(rowsData[i].childID)
+		if !ok {
+			continue // 账户尚未懒创建（如已停用孩子），跳过
+		}
+		c := v.(*ChildAcct)
+		c.mu.Lock()
+		c.Pet = &rowsData[i].st
+		c.mu.Unlock()
+	}
+	return nil
+}
+
+// LoadPet 从 DB 重建单个孩子的当前宠物：有未归档行则挂载，无则置 nil。
+// 恢复启用 / 领养 / 送去乐园后调用；自己加孩子锁，不得在持锁状态下调用。
+func (s *Store) LoadPet(dbs *db.DBs, childID int64) error {
+	var st pets.State
+	var sick int64
+	err := dbs.Read.QueryRow(
+		"SELECT uuid, species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at FROM pets WHERE child_id=? AND released_at IS NULL",
+		childID,
+	).Scan(&st.UUID, &st.Species, &st.Breed, &st.Variant, &st.Personality, &st.Name,
+		&st.Growth, &st.Satiety, &st.Cleanliness, &sick, &st.AnchorAt, &st.AdoptedAt)
+	if err != nil && err != sql.ErrNoRows {
+		return fmt.Errorf("查孩子 %d 当前宠物: %w", childID, err)
+	}
+	if err == nil {
+		st.Sick = sick == 1
+	}
+	c := s.Child(childID)
+	c.mu.Lock()
+	if err == nil {
+		c.Pet = &st
+	} else {
+		c.Pet = nil // 无未归档行 = 无宠物
+	}
+	c.mu.Unlock()
+	return nil
+}
+
 func (s *Store) loadSessions(dbs *db.DBs) error {
 	now := time.Now().UnixMilli()
 	rows, err := dbs.Read.Query(
@@ -171,8 +240,8 @@ func (s *Store) loadSessions(dbs *db.DBs) error {
 func (s *Store) loadFamily(dbs *db.DBs, familyID int64) error {
 	fc := &FamilyConfig{FamilyID: familyID}
 	if err := dbs.Read.QueryRow(
-		"SELECT single_draw_cost, double_draw_cost FROM families WHERE id=?", familyID,
-	).Scan(&fc.SingleCost, &fc.DoubleCost); err != nil {
+		"SELECT single_draw_cost, double_draw_cost, pet_adopt_cost, pet_feed_cost, pet_bath_cost, pet_treat_cost FROM families WHERE id=?", familyID,
+	).Scan(&fc.SingleCost, &fc.DoubleCost, &fc.PetAdoptCost, &fc.PetFeedCost, &fc.PetBathCost, &fc.PetTreatCost); err != nil {
 		return fmt.Errorf("查家庭 %d 定价: %w", familyID, err)
 	}
 

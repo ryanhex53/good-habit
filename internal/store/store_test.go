@@ -277,3 +277,142 @@ func TestSessionMap(t *testing.T) {
 		t.Error("删除后不应存在")
 	}
 }
+
+// seedPetFam 建一个带显式宠物定价的家庭：家长 + 两个 active 孩子。
+func seedPetFam(t *testing.T, dbs *db.DBs) (fam, child, child2 int64) {
+	t.Helper()
+	now := time.Now().UnixMilli()
+	err := dbs.WithTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			"INSERT INTO families (name, single_draw_cost, double_draw_cost, pet_adopt_cost, pet_feed_cost, pet_bath_cost, pet_treat_cost, created_at) VALUES (?,?,?,?,?,?,?,?)",
+			"P家", 6, 9, 11, 2, 1, 4, now)
+		if err != nil {
+			return err
+		}
+		if fam, err = res.LastInsertId(); err != nil {
+			return err
+		}
+		mkUser := func(role, uname, disp string) (int64, error) {
+			res, err := tx.Exec(
+				"INSERT INTO users (family_id, role, username, password_hash, display_name, balance, active, created_at) VALUES (?,?,?,?,?,0,1,?)",
+				fam, role, uname, "h", disp, now)
+			if err != nil {
+				return 0, err
+			}
+			return res.LastInsertId()
+		}
+		if _, err = mkUser("parent", "pk_pa", "宠爸"); err != nil {
+			return err
+		}
+		if child, err = mkUser("child", "pk_a", "宠娃A"); err != nil {
+			return err
+		}
+		child2, err = mkUser("child", "pk_b", "宠娃B")
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seedPetFam: %v", err)
+	}
+	return fam, child, child2
+}
+
+// insPet 插入一只宠物（sick=0）；released=true 写入 released_at=1（已送去乐园）。
+func insPet(t *testing.T, dbs *db.DBs, fam, child int64, uuid string, released bool, growth, satiety, clean, anchor, adopted int64) {
+	t.Helper()
+	now := time.Now().UnixMilli()
+	var rel any
+	if released {
+		rel = int64(1)
+	}
+	err := dbs.WithTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(
+			`INSERT INTO pets (uuid, family_id, child_id, species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at, released_at, created_at)
+			 VALUES (?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)`,
+			uuid, fam, child, "cat", "狸花", "common", "calm", "咪咪",
+			growth, satiety, clean, anchor, adopted, rel, now)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("insPet %s: %v", uuid, err)
+	}
+}
+
+func TestLoadAllPetsAndPrices(t *testing.T) {
+	dbs := newDB(t)
+	fam, child, child2 := seedPetFam(t, dbs)
+	now := time.Now().UnixMilli()
+	insPet(t, dbs, fam, child, "gone-1", true, 3, 44, 55, now-1000, now-2000) // child 归档
+	insPet(t, dbs, fam, child, "cur-1", false, 5, 77, 66, now-300, now-6000)  // child 当前
+	insPet(t, dbs, fam, child2, "gone-2", true, 1, 22, 33, now-500, now-7000) // child2 只有归档
+
+	s := New()
+	if err := s.LoadAll(dbs); err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+
+	c := s.Child(child)
+	if c.Pet == nil {
+		t.Fatal("child 应挂当前宠物")
+	}
+	if c.Pet.UUID != "cur-1" {
+		t.Errorf("Pet.UUID = %q, want cur-1", c.Pet.UUID)
+	}
+	if c.Pet.Satiety != 77 || c.Pet.Cleanliness != 66 || c.Pet.Growth != 5 {
+		t.Errorf("Pet 数值 = %d/%d/%d, want 77/66/5", c.Pet.Satiety, c.Pet.Cleanliness, c.Pet.Growth)
+	}
+	if c.Pet.AnchorAt != now-300 || c.Pet.AdoptedAt != now-6000 {
+		t.Errorf("Pet 时间 = %d/%d, want %d/%d", c.Pet.AnchorAt, c.Pet.AdoptedAt, now-300, now-6000)
+	}
+	if s.Child(child2).Pet != nil {
+		t.Error("child2 只有归档宠物，Pet 应为 nil")
+	}
+
+	fc := s.Family(fam)
+	if fc == nil {
+		t.Fatal("家庭配置应已加载")
+	}
+	if fc.PetAdoptCost != 11 || fc.PetFeedCost != 2 || fc.PetBathCost != 1 || fc.PetTreatCost != 4 {
+		t.Errorf("宠物定价 = %d/%d/%d/%d, want 11/2/1/4",
+			fc.PetAdoptCost, fc.PetFeedCost, fc.PetBathCost, fc.PetTreatCost)
+	}
+}
+
+func TestLoadPetHydrate(t *testing.T) {
+	dbs := newDB(t)
+	fam, child, _ := seedPetFam(t, dbs)
+	now := time.Now().UnixMilli()
+
+	s := New()
+	if err := s.LoadAll(dbs); err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+	if s.Child(child).Pet != nil {
+		t.Fatal("初始应无宠物")
+	}
+
+	insPet(t, dbs, fam, child, "cur-2", false, 2, 90, 85, now-100, now-5000)
+	if err := s.LoadPet(dbs, child); err != nil {
+		t.Fatalf("LoadPet: %v", err)
+	}
+	p := s.Child(child).Pet
+	if p == nil || p.UUID != "cur-2" {
+		t.Fatalf("LoadPet 后 Pet = %+v, want uuid cur-2", p)
+	}
+	if p.Satiety != 90 || p.Cleanliness != 85 || p.Growth != 2 {
+		t.Errorf("Pet 数值 = %d/%d/%d, want 90/85/2", p.Satiety, p.Cleanliness, p.Growth)
+	}
+
+	// 送去乐园后（released_at 非 NULL）LoadPet 应置 nil
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec("UPDATE pets SET released_at=? WHERE uuid='cur-2'", now)
+		return err
+	}); err != nil {
+		t.Fatalf("归档宠物: %v", err)
+	}
+	if err := s.LoadPet(dbs, child); err != nil {
+		t.Fatalf("LoadPet 归档后: %v", err)
+	}
+	if s.Child(child).Pet != nil {
+		t.Error("归档后 Pet 应为 nil")
+	}
+}
