@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -15,7 +16,7 @@ func TestMigrateFresh(t *testing.T) {
 	}
 	for _, table := range []string{
 		"families", "users", "reward_items", "reward_item_children", "prizes",
-		"draws", "ledger", "sessions", "schema_migrations",
+		"draws", "pets", "ledger", "sessions", "schema_migrations",
 	} {
 		var name string
 		err := dbs.Read.QueryRow(
@@ -39,8 +40,8 @@ func TestMigrateIdempotent(t *testing.T) {
 	if err := dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil {
 		t.Fatalf("查 schema_migrations: %v", err)
 	}
-	if n != 3 {
-		t.Errorf("schema_migrations 行数 = %d, want 3", n)
+	if n != 4 {
+		t.Errorf("schema_migrations 行数 = %d, want 4", n)
 	}
 }
 
@@ -59,8 +60,8 @@ func TestMigrateFromV1(t *testing.T) {
 	}
 	var n int64
 	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 3 {
-		t.Errorf("schema_migrations 行数 = %d, want 3", n)
+	if n != 4 {
+		t.Errorf("schema_migrations 行数 = %d, want 4", n)
 	}
 	var name string
 	if err := dbs.Read.QueryRow(
@@ -112,8 +113,8 @@ func TestMigrateFromV2AddsUserAgent(t *testing.T) {
 	}
 	var n int64
 	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 3 {
-		t.Errorf("schema_migrations 行数 = %d, want 3", n)
+	if n != 4 {
+		t.Errorf("schema_migrations 行数 = %d, want 4", n)
 	}
 	var typ string
 	var notnull int
@@ -133,5 +134,206 @@ func TestMigrateFromV2AddsUserAgent(t *testing.T) {
 	}
 	if ua != "" {
 		t.Errorf("旧行 user_agent = %q, want 空串", ua)
+	}
+}
+
+// TestMigrateFromV3PreservesLedger：线上库停在 0003 时，重建 ledger 不得丢行——
+// 旧行 id/uuid/kind/金额/备注/UA 原样、pet_action 补默认空串、自增 id 从旧最大值继续递增。
+func TestMigrateFromV3PreservesLedger(t *testing.T) {
+	dbs := open(t)
+	old := fstest.MapFS{}
+	for _, name := range []string{
+		"0001_init.sql", "0002_reward_item_children.sql", "0003_ledger_user_agent.sql",
+	} {
+		b, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatalf("读 %s: %v", name, err)
+		}
+		old[name] = &fstest.MapFile{Data: b}
+	}
+	if err := dbs.Migrate(old); err != nil {
+		t.Fatalf("迁到 0003: %v", err)
+	}
+	// 按 0003 列清单铺 family、child 与三行账单（余额链 5 → 3 → 7；UA 一空一有）
+	now := int64(1730000000000)
+	var fid, cid int64
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO families (name, created_at) VALUES ('老家', ?)`, now)
+		if err != nil {
+			return err
+		}
+		fid, _ = res.LastInsertId()
+		res, err = tx.Exec(`INSERT INTO users (family_id, role, username, password_hash, display_name, created_at)
+			VALUES (?, 'child', 'oldkid', 'x', '老娃', ?)`, fid, now)
+		if err != nil {
+			return err
+		}
+		cid, _ = res.LastInsertId()
+		_, err = tx.Exec(`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, note, user_agent, created_at)
+			VALUES ('old-1', ?, ?, 5, 5, 'earn', NULL, '', ?)`, fid, cid, now)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, note, user_agent, created_at)
+			VALUES ('old-2', ?, ?, -2, 3, 'adjust', '备注', 'ua-x', ?)`, fid, cid, now)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, note, user_agent, created_at)
+			VALUES ('old-3', ?, ?, 4, 7, 'earn', NULL, '', ?)`, fid, cid, now)
+		return err
+	}); err != nil {
+		t.Fatalf("铺旧行: %v", err)
+	}
+
+	if err := dbs.Migrate(migrations.FS); err != nil {
+		t.Fatalf("升级到最新: %v", err)
+	}
+	var n int64
+	if err := dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil {
+		t.Fatalf("查 schema_migrations: %v", err)
+	}
+	if n != 4 {
+		t.Errorf("schema_migrations 行数 = %d, want 4", n)
+	}
+
+	// 旧行逐列核对：迁移只重建表，不改写历史
+	type row struct {
+		id     int64
+		uuid   string
+		kind   string
+		delta  int64
+		bal    int64
+		note   sql.NullString
+		ua     string
+		petAct string
+	}
+	want := []row{
+		{1, "old-1", "earn", 5, 5, sql.NullString{}, "", ""},
+		{2, "old-2", "adjust", -2, 3, sql.NullString{String: "备注", Valid: true}, "ua-x", ""},
+		{3, "old-3", "earn", 4, 7, sql.NullString{}, "", ""},
+	}
+	for _, w := range want {
+		var got row
+		err := dbs.Read.QueryRow(`SELECT id, uuid, kind, delta, balance_after, note, user_agent, pet_action
+			FROM ledger WHERE uuid = ?`, w.uuid).
+			Scan(&got.id, &got.uuid, &got.kind, &got.delta, &got.bal, &got.note, &got.ua, &got.petAct)
+		if err != nil {
+			t.Errorf("读 %s: %v", w.uuid, err)
+			continue
+		}
+		if got != w {
+			t.Errorf("旧行 %s = %+v, want %+v（重建不得改写历史行）", w.uuid, got, w)
+		}
+	}
+
+	var typ string
+	var notnull int
+	var dflt sql.NullString
+	err := dbs.Read.QueryRow(
+		"SELECT type, [notnull], dflt_value FROM pragma_table_info('ledger') WHERE name = 'pet_action'",
+	).Scan(&typ, &notnull, &dflt)
+	if err != nil {
+		t.Fatalf("pet_action 列应已存在: %v", err)
+	}
+	if typ != "TEXT" || notnull != 1 || dflt.String != "''" {
+		t.Errorf("pet_action 定义 = type=%s notnull=%d dflt=%q, want TEXT / 1 / ''", typ, notnull, dflt.String)
+	}
+
+	// kind='pet' 可写，自增 id 从旧最大值 3 继续递增到 4
+	var newID int64
+	err = dbs.WithTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, pet_action, note, user_agent, created_at)
+			VALUES ('new-1', ?, ?, -3, 4, 'pet', 'feed', '小白', 'kid-ua', ?)`, fid, cid, now)
+		if err != nil {
+			return err
+		}
+		newID, err = res.LastInsertId()
+		return err
+	})
+	if err != nil {
+		t.Fatalf("插入 kind='pet' 行: %v", err)
+	}
+	if newID != 4 {
+		t.Errorf("新行 id = %d, want 4（自增应从旧行最大值继续递增）", newID)
+	}
+
+	// kind 不在 CHECK 清单内必须被拒
+	err = dbs.WithTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, created_at)
+			VALUES ('bad-1', ?, ?, 1, 1, 'bogus', ?)`, fid, cid, now)
+		return err
+	})
+	if err == nil {
+		t.Errorf("kind='bogus' 应被 CHECK 拒绝")
+	}
+}
+
+// TestPetCurrentUniqueIndexAndPrices：部分唯一索引在数据库层兜底「一次一只」；
+// 四项宠物价格默认 30 / 3 / 2 / 5。
+func TestPetCurrentUniqueIndexAndPrices(t *testing.T) {
+	dbs := open(t)
+	if err := dbs.Migrate(migrations.FS); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	now := int64(1730000000000)
+	var fid, cid int64
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO families (name, created_at) VALUES ('新家', ?)`, now)
+		if err != nil {
+			return err
+		}
+		fid, _ = res.LastInsertId()
+		res, err = tx.Exec(`INSERT INTO users (family_id, role, username, password_hash, display_name, created_at)
+			VALUES (?, 'child', 'petkid', 'x', '宠娃', ?)`, fid, now)
+		if err != nil {
+			return err
+		}
+		cid, _ = res.LastInsertId()
+		return nil
+	}); err != nil {
+		t.Fatalf("铺 family/child: %v", err)
+	}
+	insertPet := func(uuid, species, breed, variant, personality, name string) error {
+		return dbs.WithTx(func(tx *sql.Tx) error {
+			_, err := tx.Exec(`INSERT INTO pets (uuid, family_id, child_id, species, breed, variant, personality, name, anchor_at, adopted_at, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				uuid, fid, cid, species, breed, variant, personality, name, now, now, now)
+			return err
+		})
+	}
+
+	if err := insertPet("pet-1", "dog", "shiba", "common", "calm", "小白"); err != nil {
+		t.Fatalf("插第一只宠物: %v", err)
+	}
+
+	// 同一孩子第二只未归档宠物：撞部分唯一索引
+	err := insertPet("pet-2", "duck", "yellow", "rare", "glutton", "小黄")
+	if err == nil {
+		t.Fatalf("第二只未归档宠物应被唯一索引拒绝")
+	}
+	if !strings.Contains(err.Error(), "UNIQUE constraint failed") {
+		t.Errorf("错误信息应含 UNIQUE constraint failed, got: %v", err)
+	}
+
+	// 归档第一只后可再领养
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE pets SET released_at = 1 WHERE uuid = 'pet-1'`)
+		return err
+	}); err != nil {
+		t.Fatalf("归档第一只: %v", err)
+	}
+	if err := insertPet("pet-3", "chicken", "yellow", "ultra", "lively", "小黄鸡"); err != nil {
+		t.Fatalf("归档后应可再领养: %v", err)
+	}
+
+	var adopt, feed, bath, treat int64
+	if err := dbs.Read.QueryRow(
+		"SELECT pet_adopt_cost, pet_feed_cost, pet_bath_cost, pet_treat_cost FROM families",
+	).Scan(&adopt, &feed, &bath, &treat); err != nil {
+		t.Fatalf("查宠物价格: %v", err)
+	}
+	if adopt != 30 || feed != 3 || bath != 2 || treat != 5 {
+		t.Errorf("宠物默认价 = %d/%d/%d/%d, want 30/3/2/5", adopt, feed, bath, treat)
 	}
 }
