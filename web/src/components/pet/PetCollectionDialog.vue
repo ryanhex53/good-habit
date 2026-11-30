@@ -1,17 +1,18 @@
 <script setup lang="ts">
 // 图鉴 + 纪念册弹窗。图鉴按目录顺序「品种 × 毛色」36 格常驻：已发现的画形象（阶段取养到的最高阶段），
 // 未发现的画剪影 +「???」；纪念册列出已送去宠物乐园的每一只。
+// - 形象是 Rive 离屏渲染的静帧（PetThumb → petThumbnail()，按 物种:品种:毛色:阶段 缓存）。
 // - 白色弹窗上近白毛色会隐身：已发现的形象一律垫圆盘（backdrop）；剪影本身是黑的，不垫。
 // - 数据由父组件拉取（/api/pet/collection），这里只负责画。
 import { computed } from 'vue'
 import type { PetAlbumEntry, PetCollection } from '../../types'
 import BaseDialog from '../ui/BaseDialog.vue'
-import PetSprite from './PetSprite.vue'
+import PetThumb from './PetThumb.vue'
 
 const props = defineProps<{ collection: PetCollection }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
-const STAGE_ADULT = 2 // 养到成年才打胶囊
+const STAGE_ADULT = 4 // 养到成年（阶段 4）才打胶囊
 const RARITY_ULTRA = 2 // 超稀有格打 ✨ 角标
 
 // 行 = 每个物种下的每个品种（扁平成一层 v-for）；key 用 物种:品种，鸡鸭的品种 key 都是 yellow 也不撞
@@ -49,30 +50,28 @@ function days(a: PetAlbumEntry): number {
             <div v-for="v in row.breed.variants" :key="v.key" class="relative w-16 text-center">
               <!-- 已发现：形象（阶段取养到的最高阶段）+ 毛色名 + 养到成年胶囊 + 超稀有角标 -->
               <template v-if="v.discovered">
-                <PetSprite
+                <PetThumb
                   class="mx-auto"
                   :species="row.species"
                   :breed="row.breed.key"
                   :variant="v.key"
                   :stage="v.bestStage"
                   :size="56"
-                  alt=""
                   backdrop
                 />
                 <p class="text-xs text-base-content/70">{{ v.name }}</p>
                 <span v-if="v.bestStage === STAGE_ADULT" class="status-chip px-2">养到成年</span>
                 <span v-if="v.rarity === RARITY_ULTRA" class="absolute top-0 right-0 text-sm">✨</span>
               </template>
-              <!-- 未发现：剪影 + ??? -->
+              <!-- 未发现：剪影 + ???（形状不随毛色变，统一取 common 少渲染 2/3） -->
               <template v-else>
-                <PetSprite
+                <PetThumb
                   class="pet-silhouette mx-auto brightness-0 opacity-20"
                   :species="row.species"
                   :breed="row.breed.key"
-                  :variant="v.key"
+                  variant="common"
                   :stage="0"
                   :size="56"
-                  alt=""
                 />
                 <p class="text-xs text-base-content/50">???</p>
               </template>
@@ -89,13 +88,12 @@ function days(a: PetAlbumEntry): number {
         </p>
         <ul v-else class="flex flex-col gap-2">
           <li v-for="a in collection.album" :key="a.uuid" class="flex items-center gap-3">
-            <PetSprite
+            <PetThumb
               :species="a.species"
               :breed="a.breed"
               :variant="a.variant"
               :stage="a.stage"
               :size="40"
-              alt=""
               backdrop
             />
             <div class="min-w-0">

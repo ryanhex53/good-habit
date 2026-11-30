@@ -142,6 +142,8 @@ export interface EntryResp {
 export type PetSpeciesKey = 'chicken' | 'duck' | 'cat' | 'dog'
 export type PetVariant = 'common' | 'rare' | 'ultra'
 export type PetMood = 'sick' | 'hungry' | 'dirty' | 'happy'
+// 成长阶段 0–4 = 幼崽 / 幼年 / 少年 / 青年 / 成年（服务端 StageOf 按 36/72/120/168 分档；前端只透传）
+export type PetStageLevel = 0 | 1 | 2 | 3 | 4
 
 export interface PetView {
   uuid: string
@@ -158,7 +160,7 @@ export interface PetView {
   name: string
   growth: number
   growthMax: number
-  stage: 0 | 1 | 2
+  stage: PetStageLevel
   stageName: string
   satiety: number
   cleanliness: number
@@ -202,7 +204,7 @@ export interface PetVariantEntry {
   name: string
   rarity: 0 | 1 | 2
   discovered: boolean
-  bestStage: 0 | 1 | 2
+  bestStage: PetStageLevel
 }
 
 export interface PetBreedEntry {
@@ -230,7 +232,7 @@ export interface PetAlbumEntry {
   personality: string
   personalityName: string
   growth: number
-  stage: 0 | 1 | 2
+  stage: PetStageLevel
   stageName: string
   adoptedAt: number
   releasedAt: number
@@ -257,7 +259,7 @@ export interface OverviewPet {
   variantName: string
   rarity: 0 | 1 | 2
   personalityName: string
-  stage: 0 | 1 | 2
+  stage: PetStageLevel
   stageName: string
   sick: boolean
 }

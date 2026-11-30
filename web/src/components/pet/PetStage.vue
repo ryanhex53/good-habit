@@ -1,0 +1,233 @@
+<script setup lang="ts">
+// 宠物舞台：Rive 实时动画（Scene 画板 = 环境 + 嵌套角色），替代原来手绘 SVG 的 PetSprite。
+// - 主机只写素材的 ViewModel：stage / mood / sleep / variant / breed + 三色 + prefersReducedMotion；
+//   hunger / dirt / sick 仍是服务端给的分级，这里只做「病 > 饿 > 脏 > 开心」的查表。
+// - 点击反应：四个素材的画板里都自带 click 监听器直接写 react，运行时默认把指针事件转发给画布，
+//   所以主机绝不在 @click 里再 fire（会双触发）。键盘 / 读屏合成的 click 到不了画布，
+//   由父组件调 fireReact() 补一次。
+// - act（投喂 / 洗澡 / 治疗成功后父组件调 fireAct()）：素材按触发瞬间的心境选动画
+//   （hungry→吃 / dirty→洗 / sick→治疗 / happy→开心），而状态机的触发器要到下一帧推进才被消费，
+//   所以必须先 fire、再改心境，并把心境保持到动画播完，否则会播成通用「开心」。
+// - 加载失败（.riv 缺失 / wasm 起不来）→ 显示表情占位（fallback 插槽可替换）并 emit('failed')。
+// - 离屏暂停不用自己写：运行时在 document.visibilitychange 时自己停 / 续 rAF。
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { Rive, ViewModelInstance } from '@rive-app/canvas'
+import {
+  applyPetLook,
+  loadRive,
+  petRiveBuffer,
+  SCENE_ARTBOARD,
+  SCENE_STATE_MACHINE,
+  SPECIES_EMOJI,
+  type PetMoodKey,
+  type PetStageLevel,
+} from './riveHost'
+import type { PetSpeciesKey, PetVariant } from '../../types'
+
+const props = withDefaults(
+  defineProps<{
+    species: PetSpeciesKey
+    breed: string
+    variant: PetVariant
+    stage: PetStageLevel
+    hunger?: 0 | 1 | 2
+    dirt?: 0 | 1 | 2
+    sick?: boolean
+    sleep?: boolean
+    size?: number // 画布 CSS 边长（px）；后备像素按 devicePixelRatio 撑开
+    alt?: string // 无障碍名称；留空则整体对读屏隐藏（卡片文字已有物种名时用）
+  }>(),
+  { hunger: 0, dirt: 0, sick: false, sleep: false, size: 220, alt: '' },
+)
+const emit = defineEmits<{ (e: 'failed'): void }>()
+
+const ACT_HOLD_MS = 1200 // 素材里 act 一次性动画最长 72 帧；播完前再触发本来也会被素材丢弃
+const LOAD_TIMEOUT = 8000 // wasm / 文件加载既不回调 Load 也不回调 LoadError 时的保险
+
+const canvas = ref<HTMLCanvasElement | null>(null)
+const failed = ref(false)
+const emoji = computed(() => SPECIES_EMOJI[props.species])
+
+let rive: Rive | null = null
+let vmi: ViewModelInstance | null = null
+let disposed = false
+let generation = 0 // 换物种重建实例时，让旧实例迟到的回调失效
+let loadTimer: ReturnType<typeof setTimeout> | undefined
+let actTimer: ReturnType<typeof setTimeout> | undefined
+
+// 心境映射（契约）：病 > 饿 > 脏 > 开心
+const mood = computed<PetMoodKey>(() =>
+  props.sick ? 'sick' : props.hunger >= 1 ? 'hungry' : props.dirt >= 1 ? 'dirty' : 'happy',
+)
+
+// act 触发瞬间的心境：动画播完前一直保持（见 fireAct）
+let actMood: PetMoodKey = 'happy'
+let actHeld = false
+
+// 减少动态：跟随系统设置，变化时实时推送
+const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
+const reducedMotion = ref(motionQuery.matches)
+function onMotionChange(e: MediaQueryListEvent): void {
+  reducedMotion.value = e.matches
+}
+
+// push：把当前全部外观写进 ViewModel（幂等，只写有变化的）
+function push(): void {
+  if (!vmi) return
+  applyPetLook(vmi, props.species, {
+    stage: props.stage,
+    mood: actHeld ? actMood : mood.value,
+    sleep: props.sleep,
+    breed: props.breed,
+    variant: props.variant,
+    reducedMotion: reducedMotion.value,
+  })
+}
+
+watch(() => [props.stage, props.breed, props.variant, props.sleep, mood.value, reducedMotion.value], push)
+
+// 按 devicePixelRatio 撑开后备像素。不用 resizeDrawingSurfaceToCanvas()：它量的是 getBoundingClientRect()，
+// 揭晓弹窗的 animate-pop 缩放中途会量小；clientWidth 是排版尺寸，不受 transform 影响。
+function fitSurface(): void {
+  const el = canvas.value
+  if (!el || !rive) return
+  const dpr = window.devicePixelRatio || 1
+  el.width = Math.round(el.clientWidth * dpr)
+  el.height = Math.round(el.clientHeight * dpr)
+  rive.devicePixelRatioUsed = dpr
+  rive.resizeToCanvas()
+}
+// size 变了等 DOM 改完再撑后备像素（pre-flush 时量到的还是旧尺寸）
+watch(() => props.size, fitSurface, { flush: 'post' })
+
+function teardown(): void {
+  clearTimeout(loadTimer)
+  clearTimeout(actTimer)
+  actHeld = false
+  rive?.cleanup()
+  rive = null
+  vmi = null
+}
+
+function fail(): void {
+  if (failed.value) return
+  teardown()
+  failed.value = true
+  emit('failed')
+}
+
+async function mount(): Promise<void> {
+  const gen = ++generation
+  const loaded = await Promise.all([loadRive(), petRiveBuffer(props.species)]).catch((e: unknown) => {
+    console.warn('[pet-rive]', e)
+    return null
+  })
+  if (!loaded) {
+    if (!disposed && gen === generation) fail()
+    return
+  }
+  const [m, buffer] = loaded
+  const el = canvas.value
+  if (disposed || failed.value || gen !== generation || !el) return
+
+  const r = new m.Rive({
+    canvas: el,
+    buffer,
+    artboard: SCENE_ARTBOARD,
+    stateMachine: SCENE_STATE_MACHINE,
+    autoplay: true,
+    autoBind: true,
+    // 默认运行时会在画布上 preventDefault touchstart：既挡住手机上从舞台开始的页面滚动，
+    // 也会吞掉外层按钮的 click（气泡台词出不来）。打开后滚动与 click 都照常。
+    isTouchScrollEnabled: true,
+    layout: new m.Layout({ fit: m.Fit.Contain, alignment: m.Alignment.Center }),
+    // Load 在第一次推进 / 绘制之前触发：此刻写值，首帧就是目标阶段与毛色（契约：三色必须在首帧前设好）
+    onLoad: () => {
+      if (disposed || gen !== generation) return
+      clearTimeout(loadTimer)
+      vmi = r.viewModelInstance
+      if (!vmi) {
+        fail()
+        return
+      }
+      fitSurface()
+      push()
+    },
+    onLoadError: (e) => {
+      console.warn('[pet-rive] load error:', e.data)
+      if (disposed || gen !== generation) return
+      fail()
+    },
+  })
+  // 立刻记下实例：加载途中卸载 / 超时也能被 teardown 回收
+  rive = r
+  loadTimer = setTimeout(() => {
+    if (gen === generation) fail()
+  }, LOAD_TIMEOUT)
+}
+
+// 换物种（送走后领养另一只）：释放旧实例、清掉失败态，在同一个画布上重建
+watch(
+  () => props.species,
+  () => {
+    teardown()
+    failed.value = false
+    mount()
+  },
+  { flush: 'post' },
+)
+
+// 投喂 / 洗澡 / 治疗成功后调用——必须先把 act 发出去，父组件再落地新的宠物状态。
+// 睡着时素材对 act 无反应（鸡 / 鸭）或会把睡姿打断（狗）：夜间不触发。
+function fireAct(): void {
+  if (!vmi || props.sleep || actHeld) return
+  actMood = mood.value
+  actHeld = true
+  vmi.trigger('act')?.trigger()
+  clearTimeout(actTimer)
+  actTimer = setTimeout(() => {
+    actHeld = false
+    push() // 动画播完，再切到服务端算出来的新心境
+  }, ACT_HOLD_MS)
+}
+
+// 轻拍反应。指针点击已由素材内的监听器触发，这里只给键盘 / 读屏的激活用（见文件头）
+function fireReact(): void {
+  vmi?.trigger('react')?.trigger()
+}
+
+defineExpose({ fireAct, fireReact })
+
+onMounted(() => {
+  motionQuery.addEventListener('change', onMotionChange)
+  // 跨不同 DPR 的屏幕时撑一次后备像素
+  window.addEventListener('resize', fitSurface)
+  mount()
+})
+
+onBeforeUnmount(() => {
+  disposed = true
+  motionQuery.removeEventListener('change', onMotionChange)
+  window.removeEventListener('resize', fitSurface)
+  teardown()
+})
+</script>
+
+<template>
+  <span class="flex items-center justify-center" :style="{ width: size + 'px', height: size + 'px' }">
+    <canvas
+      v-if="!failed"
+      ref="canvas"
+      class="block"
+      :style="{ width: size + 'px', height: size + 'px' }"
+      aria-hidden="true"
+    />
+    <!-- 加载失败：同样大小的框里放表情占位 -->
+    <slot v-else name="fallback" :emoji="emoji" :size="size">
+      <span class="leading-none" :style="{ fontSize: Math.round(size * 0.5) + 'px' }" aria-hidden="true">
+        {{ emoji }}
+      </span>
+    </slot>
+    <span v-if="alt" class="sr-only">{{ alt }}</span>
+  </span>
+</template>

@@ -7,7 +7,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { PetView } from '../../types'
 import BaseDialog from '../ui/BaseDialog.vue'
-import PetSprite from './PetSprite.vue'
+import PetStage from './PetStage.vue'
 
 const BOX_MS = 1200 // 纸箱摇动的时长
 
@@ -31,7 +31,7 @@ onUnmounted(() => {
 })
 
 // ---- 纸箱配色（与品种无关的固定色，模板中不出现十六进制）----
-const SHADOW = '#2B2722' // 地面阴影，与 PetSprite 同色
+const SHADOW = '#2B2722' // 地面阴影（墨色）
 const BOX = '#D9A066' // 箱体：牛皮纸黄
 const LID = '#B07A4A' // 箱盖：更深一档
 const Q = '#6B4423' // 问号
@@ -76,16 +76,16 @@ const sparks = computed(() => SPARKS[props.pet.rarity])
       <template v-else>
         <p v-if="pet.rarity === 2" class="text-lg font-bold text-accent">✨ 超稀有 ✨</p>
         <div class="relative">
-          <PetSprite
-            class="animate-pop"
-            :species="pet.species"
-            :breed="pet.breed"
-            :variant="pet.variant"
-            :stage="pet.stage"
-            :size="180"
-            alt=""
-            backdrop
-          />
+          <!-- Rive 舞台（环境 + 形象）只在揭晓后挂载（本分支 v-else 仅 revealed 后渲染）；弹入动画留在圆形裁切框上 -->
+          <div class="animate-pop overflow-hidden rounded-full">
+            <PetStage
+              :species="pet.species"
+              :breed="pet.breed"
+              :variant="pet.variant"
+              :stage="pet.stage"
+              :size="180"
+            />
+          </div>
           <span
             v-for="(s, i) in sparks"
             :key="i"

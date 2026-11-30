@@ -3,10 +3,11 @@
 // - 有宠物：形象 + 「名字 · 阶段」+ 命中的状态胶囊（病 / 饿 / 脏；一个都没命中 → 很开心）。
 //   hunger / dirt / sick 直接用服务端分级，前端不自行推导阈值。
 // - 无宠物：四个物种的小形象当预告（与宠物页领养卡同一套代表形象）+ 领养价。
+// - 形象是 Rive 离屏渲染的静帧缩略图（PetThumb，按 物种:品种:毛色:阶段 缓存）。
 // - loaded 为假时文字只占位不显示：避免先闪一下「领养一只宠物吧」再跳成有宠物。
 import { computed } from 'vue'
 import type { PetPrices, PetSpeciesKey, PetView } from '../types'
-import PetSprite from './pet/PetSprite.vue'
+import PetThumb from './pet/PetThumb.vue'
 
 const props = defineProps<{ pet: PetView | null; prices: PetPrices; loaded: boolean }>()
 
@@ -38,19 +39,14 @@ const chips = computed(() => {
     class="surface flex items-center gap-4 px-5 py-4 max-lg:min-h-16"
     :aria-label="loaded ? undefined : '宠物'"
   >
-    <!-- 有宠物：形象 + 名字 · 阶段 + 状态胶囊 -->
+    <!-- 有宠物：形象 + 名字 · 阶段 + 状态胶囊（缩略图是静帧，病 / 饿 / 脏 由胶囊表达） -->
     <template v-if="pet">
-      <PetSprite
-        class="shrink-0"
+      <PetThumb
         :species="pet.species"
         :breed="pet.breed"
         :variant="pet.variant"
         :stage="pet.stage"
-        :hunger="pet.hunger"
-        :dirt="pet.dirt"
-        :sick="pet.sick"
         :size="56"
-        alt=""
         backdrop
       />
       <div class="min-w-0 flex-1">
@@ -67,7 +63,7 @@ const chips = computed(() => {
     <template v-else>
       <!-- 2×2 排：比一行四只省宽度，360 宽下领养价那行也不折行 -->
       <div class="grid shrink-0 grid-cols-2 gap-1" aria-hidden="true">
-        <PetSprite
+        <PetThumb
           v-for="t in TEASERS"
           :key="t.species"
           :species="t.species"
@@ -75,7 +71,6 @@ const chips = computed(() => {
           variant="common"
           :stage="0"
           :size="36"
-          alt=""
           backdrop
         />
       </div>

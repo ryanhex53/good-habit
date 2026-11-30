@@ -47,6 +47,23 @@ bash build.sh        # Windows 用 .\build.ps1；产出 dist/good-habit-linux-am
 
 忘记密码：`good-habit reset-password -user <用户名> -new <新密码>`（服务器本地执行，重置后需 `systemctl restart good-habit`）。
 
+## 宠物素材（Rive）
+
+孩子端的宠物形象是 [Rive](https://rive.app) 动画，前端依赖 `@rive-app/canvas`（2.55.1，唯一新增的运行时依赖；它的 wasm 随前端构建产物一起打进二进制，不依赖外部 CDN）。
+
+- 源文件：`web/pets/<species>/`（chick 小鸡 / duck 小鸭 / cat 小猫 / dog 小狗；手写 RML：`rive.yaml` + `scene.rml`）。每个文件两个画板——角色画板（缩略图）与环境画板 `Scene`（宠物页舞台）。
+- 产物：`web/public/pets/<species>.riv`（**已提交**，部署机不需要 Rive CLI；缺文件时页面显示表情占位，不阻塞）。
+- 改了素材要重新发布（需 Rive 账号；免费计划每月 50 次发布额度，自检不计额度）：
+
+  ```bash
+  rive login                                              # 仅首次
+  cd web/pets/chick && rive . --publish                   # 产出 build/chick.riv（build/ 不入库）
+  cp build/chick.riv ../../public/pets/chick.riv
+  rive . --verify && rive . --screenshot --advance=1      # 日常自检：零 problems + 看一眼截图
+  ```
+
+- 毛色 / 品种的唯一权威是 `web/src/components/pet/catalog.ts` 的调色板表，主机在首帧前把三个颜色写进素材的 ViewModel；素材里不写死毛色。
+
 ## 目录结构
 
 ```
@@ -64,6 +81,8 @@ internal/
   seed/             附录 A 示例数据
   webui/            前端构建产物 embed（dist/）
 web/                Vue 3 + TypeScript + Vite + Tailwind/daisyUI 源码
+  pets/             宠物 Rive 素材源文件（手写 RML）
+  public/pets/      发布好的 .riv（随前端一起打进二进制）
 migrations/         SQL 迁移（embed 进二进制）
 deploy/             systemd / Litestream / restore 脚本 / 部署文档
 ```

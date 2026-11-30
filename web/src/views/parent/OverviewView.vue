@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import { api } from '../../api'
 import EmptyState from '../../components/ui/EmptyState.vue'
 import PageHeader from '../../components/ui/PageHeader.vue'
-import PetSprite from '../../components/pet/PetSprite.vue'
+import PetThumb from '../../components/pet/PetThumb.vue'
 import type { OverviewInfo } from '../../types'
 
 const info = ref<OverviewInfo | null>(null)
@@ -76,15 +76,12 @@ onMounted(async () => {
             <!-- 宠物行：有 → 形象 + 名字 · 阶段（生病加胶囊）；没有 → 还没领养宠物 -->
             <p class="mt-2 flex items-center gap-2 text-sm text-base-content/70">
               <template v-if="c.pet">
-                <PetSprite
-                  class="shrink-0"
+                <PetThumb
                   :species="c.pet.species"
                   :breed="c.pet.breed"
                   :variant="c.pet.variant"
                   :stage="c.pet.stage"
-                  :sick="c.pet.sick"
                   :size="32"
-                  alt=""
                   backdrop
                 />
                 <span class="min-w-0 truncate">{{ c.pet.name }} · {{ c.pet.stageName }}</span>

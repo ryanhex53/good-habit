@@ -4,12 +4,15 @@
 //   动作前置条件（饱食 ≤ 60 才能投喂等）与服务端 actDefs 一致，只用来提前禁用按钮。
 // - 台词函数 moodLine / tapLine 每次调用都重新随机：只在状态变化 / 点击时调一次并记进 ref，不直接绑模板。
 // - 领养：POST 成功 → 开箱揭晓弹窗（PetRevealDialog）→ 弹窗关闭时才 applyAdopted 落地（宠物、余额、−N 浮标一起出现）。
+// - 舞台是 Rive 实时动画（PetStage）：点击反应由素材自带的监听器触发，主机不再 fire；投喂 / 洗澡 / 治疗成功
+//   要先 fireAct() 再落地新状态（素材按触发瞬间的心境选动画）；夜间传 sleep=true（窗口见 sleepWindow）。
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, errMsg } from '../../api'
 import TickNumber from '../../components/TickNumber.vue'
 import PetCollectionDialog from '../../components/pet/PetCollectionDialog.vue'
 import PetRevealDialog from '../../components/pet/PetRevealDialog.vue'
-import PetSprite from '../../components/pet/PetSprite.vue'
+import PetStage from '../../components/pet/PetStage.vue'
+import PetThumb from '../../components/pet/PetThumb.vue'
 import { RARITY_NAME, SPECIES_LABEL, moodLine, tapLine } from '../../components/pet/catalog'
 import { useDialogs } from '../../composables/useDialogs'
 import { useToast } from '../../composables/useToast'
@@ -40,6 +43,47 @@ const SPECIES: { key: PetSpeciesKey; breed: string }[] = [
   { key: 'dog', breed: 'shiba' },
 ]
 
+// ---- 睡眠窗口：默认 21:00–07:00（本地时间，可跨午夜）；验收时可用 localStorage['gh-sleep-demo'] = "HH:MM-HH:MM"
+//      覆盖（如 "00:00-23:59" 全天睡、"07:00-07:00" 全天醒），格式非法则忽略用默认。每 60 秒 + 页面回前台重算 ----
+const SLEEP_WINDOW = '21:00-07:00'
+const SLEEP_DEMO_KEY = 'gh-sleep-demo'
+const SLEEP_TICK_MS = 60_000
+
+// "HH:MM-HH:MM" → 当日分钟数 [起, 止]；格式 / 范围非法返回 null
+function parseWindow(s: string): [number, number] | null {
+  const m = /^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/.exec(s.trim())
+  if (!m) return null
+  const [h1, m1, h2, m2] = m.slice(1, 5).map(Number)
+  if (h1 > 23 || h2 > 23 || m1 > 59 || m2 > 59) return null
+  return [h1 * 60 + m1, h2 * 60 + m2]
+}
+
+// localStorage 在禁用存储的隐私模式下会抛错：当作没设
+function demoWindow(): string | null {
+  try {
+    return localStorage.getItem(SLEEP_DEMO_KEY)
+  } catch {
+    return null
+  }
+}
+
+function sleepWindow(): [number, number] {
+  const demo = demoWindow()
+  const parsed = demo === null ? null : parseWindow(demo)
+  // SLEEP_WINDOW 是合法字面量，parseWindow 不会对它返回 null
+  return parsed ?? parseWindow(SLEEP_WINDOW)!
+}
+
+function isSleeping(now: Date = new Date()): boolean {
+  const [start, end] = sleepWindow()
+  const t = now.getHours() * 60 + now.getMinutes()
+  // 起 ≤ 止：普通区间（含起不含止）；起 > 止：跨午夜
+  return start <= end ? t >= start && t < end : t >= start || t < end
+}
+
+const sleeping = ref(isSleeping())
+let sleepTick: ReturnType<typeof setInterval> | undefined
+
 // ---- 扣分浮动标签（与转盘页同款）----
 const floatText = ref('')
 let floatTimer: ReturnType<typeof setTimeout> | undefined
@@ -56,29 +100,8 @@ function showFloat(cost: number) {
   }, 750)
 }
 
-// ---- 开心：^^ 眼 + 爱心（由 PetSprite 画）+ 整个形象弹一下 ----
-const happy = ref(false)
-let happyTimer: ReturnType<typeof setTimeout> | undefined
-const sprite = ref<{ $el: SVGElement | undefined } | null>(null)
-
-// 与 TickNumber 同款：先移除类、强制回流、再加回——连续点击也能重新触发
-function playBump() {
-  const el = sprite.value?.$el
-  if (!el) return
-  el.classList.remove('animate-bump')
-  void el.getBoundingClientRect()
-  el.classList.add('animate-bump')
-}
-
-function setHappy(ms: number) {
-  happy.value = true
-  playBump()
-  if (happyTimer !== undefined) clearTimeout(happyTimer)
-  happyTimer = setTimeout(() => {
-    happy.value = false
-    happyTimer = undefined
-  }, ms)
-}
+// ---- 舞台实例：投喂 / 洗澡 / 治疗成功后先 fireAct()，键盘激活时补 fireReact() ----
+const stage = ref<InstanceType<typeof PetStage> | null>(null)
 
 // ---- 气泡台词：点击回应优先，否则显示状态台词 ----
 const tapText = ref('')
@@ -153,10 +176,12 @@ async function act(action: PetAction) {
   try {
     const resp = await api<PetActionResp>('POST', '/api/pet/' + action)
     if (!info.value) return
+    // 素材按触发瞬间的心境选动画（饿→吃 / 脏→洗 / 病→治疗）：先把 act 发出去，再落地新状态；
+    // PetStage 会把心境保持到动画播完。错误路径不触发。
+    stage.value?.fireAct()
     info.value.pet = resp.pet
     info.value.balance = resp.balance
     showFloat(Math.abs(resp.entry.delta))
-    setHappy(800)
     // 成长里程碑：这次照料让阶段提升
     if (resp.pet.stage > prevStage) {
       toast.show(`🎉 ${resp.pet.name} 长成${resp.pet.stageName}啦！`)
@@ -236,12 +261,14 @@ async function openCollection() {
   showCollection.value = true
 }
 
-// 点一下宠物：随机回应 + 开心 1.2 秒；回应停留几秒后气泡回到状态台词
-function onTap() {
+// 点一下宠物：随机回应；回应停留几秒后气泡回到状态台词。
+// 跳动由素材内的 click 监听器触发（运行时把指针事件转发到画布）；键盘 / 读屏合成的 click（detail === 0）
+// 不经过画布，补一次 fireReact()，否则 Enter 摸它只有台词没有反应。
+function onTap(e: MouseEvent) {
   const cur = pet.value
   if (!cur) return
+  if (e.detail === 0) stage.value?.fireReact()
   tapText.value = tapLine(cur)
-  setHappy(1200)
   if (tapTimer !== undefined) clearTimeout(tapTimer)
   tapTimer = setTimeout(() => {
     tapText.value = ''
@@ -249,8 +276,9 @@ function onTap() {
   }, 3000)
 }
 
-// 衰减是惰性计算的：回到前台时数值已经变了，重取一次
+// 衰减是惰性计算的：回到前台时数值已经变了，重取一次；顺便重算睡眠（后台可能跨过 21:00 / 07:00）
 function onVisible() {
+  sleeping.value = isSleeping()
   if (document.visibilityState === 'visible') load().catch(() => undefined)
 }
 function onFocus() {
@@ -261,13 +289,16 @@ onMounted(() => {
   load().catch(() => undefined)
   document.addEventListener('visibilitychange', onVisible)
   window.addEventListener('focus', onFocus)
+  sleepTick = setInterval(() => {
+    sleeping.value = isSleeping()
+  }, SLEEP_TICK_MS)
 })
 
 onUnmounted(() => {
   document.removeEventListener('visibilitychange', onVisible)
   window.removeEventListener('focus', onFocus)
+  clearInterval(sleepTick)
   if (floatTimer !== undefined) clearTimeout(floatTimer)
-  if (happyTimer !== undefined) clearTimeout(happyTimer)
   if (tapTimer !== undefined) clearTimeout(tapTimer)
 })
 
@@ -367,7 +398,7 @@ const actions = computed(() => {
             随机品种
           </span>
           <!-- 卡片文字已有物种名，形象不重复报读 -->
-          <PetSprite :species="sp.key" :breed="sp.breed" variant="common" :stage="0" :size="96" alt="" backdrop />
+          <PetThumb :species="sp.key" :breed="sp.breed" variant="common" :stage="0" :size="96" backdrop />
           <span class="text-base font-semibold">{{ SPECIES_LABEL[sp.key] }}</span>
           <span class="text-sm" :class="canAdopt ? 'text-brand-ink' : 'text-error'">
             {{ canAdopt ? `${info.prices.adopt} 分` : '积分不够' }}
@@ -391,15 +422,15 @@ const actions = computed(() => {
         </p>
         <div class="flex justify-center pt-10 pb-6">
           <!-- 点击目标包一层原生按钮（不用 daisyUI btn）：清掉 appearance / 边框 / 底色 / 内边距，
-               视觉上只剩形象；键盘 Tab 到它按 Enter / 空格也能摸。弹跳动画仍加在里面的 svg 上 -->
+               视觉上只剩形象；键盘 Tab 到它按 Enter / 空格也能摸。跳动 / 照料动画都在素材里 -->
           <button
             type="button"
             class="cursor-pointer appearance-none rounded-full border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary"
             :aria-label="`摸摸${pet.name}`"
             @click="onTap"
           >
-            <PetSprite
-              ref="sprite"
+            <PetStage
+              ref="stage"
               :species="pet.species"
               :breed="pet.breed"
               :variant="pet.variant"
@@ -407,7 +438,7 @@ const actions = computed(() => {
               :hunger="pet.hunger"
               :dirt="pet.dirt"
               :sick="pet.sick"
-              :happy="happy && !pet.sick"
+              :sleep="sleeping"
               :size="220"
               :alt="pet.name"
             />
