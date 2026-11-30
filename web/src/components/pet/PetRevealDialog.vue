@@ -1,6 +1,8 @@
 <script setup lang="ts">
 // 开箱揭晓弹窗：挂载即开始。0–1200ms 纸箱摇动（这一段不可关闭：Esc 被拦、不渲染遮罩表单），
 // ≥1200ms 揭晓——形象弹入 + 按稀有度出特效 + 性格卡 + 「带它回家」。
+// - 纸箱阶段就开始预取 Rive 运行时与该物种的 .riv 字节：1.2s 的摇箱动画正好吸收下载，
+//   揭晓瞬间 PetStage 挂载时 wasm / 文件多半已就绪，不用再等。
 // - 关闭一律经父组件卸载完成：按钮 / Esc / 遮罩三条路都 emit('close')，父组件在 @close 里落地
 //   领养结果——宠物不会因为弹窗怎么关而丢。
 // - prefers-reduced-motion：跳过纸箱阶段直接揭晓（不起定时器）。
@@ -8,10 +10,11 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import type { PetView } from '../../types'
 import BaseDialog from '../ui/BaseDialog.vue'
 import PetStage from './PetStage.vue'
+import { loadRive, petRiveBuffer } from './riveHost'
 
 const BOX_MS = 1200 // 纸箱摇动的时长
 
-const props = defineProps<{ pet: PetView }>()
+const props = defineProps<{ pet: PetView; sleep?: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 // ---- 阶段：false = 纸箱，true = 揭晓（减少动态效果时直接揭晓）----
@@ -19,6 +22,9 @@ const revealed = ref(window.matchMedia('(prefers-reduced-motion: reduce)').match
 let timer: ReturnType<typeof setTimeout> | undefined
 
 onMounted(() => {
+  // 预取失败静默（PetStage 挂载时会再试一次并走表情兜底）
+  void loadRive().catch(() => undefined)
+  void petRiveBuffer(props.pet.species).catch(() => undefined)
   if (revealed.value) return
   timer = setTimeout(() => {
     revealed.value = true
@@ -83,6 +89,7 @@ const sparks = computed(() => SPARKS[props.pet.rarity])
               :breed="pet.breed"
               :variant="pet.variant"
               :stage="pet.stage"
+              :sleep="sleep"
               :size="180"
             />
           </div>

@@ -304,7 +304,6 @@ onUnmounted(() => {
 
 // ---- 进度条 ----
 const STAT_MAX = 100 // 饱食 / 清洁的刻度上限（投喂、洗澡都回到 100）
-const STAGE_JUVENILE = 60 // 幼崽 → 少年 的成长值（成年 = growthMax，刻在条尾）
 
 function pct(v: number, max: number): string {
   return Math.min(100, Math.max(0, (v / max) * 100)) + '%'
@@ -326,7 +325,6 @@ const bars = computed(() => {
     },
   ]
 })
-const juvenileTick = computed(() => pct(STAGE_JUVENILE, pet.value?.growthMax ?? STAGE_JUVENILE))
 
 // ---- 照料按钮：前置条件不满足 → 禁用并说明；再看余额 ----
 const ACTION_COLOR: Record<PetAction, string> = {
@@ -474,7 +472,7 @@ const actions = computed(() => {
         生病了！花 {{ info.prices.treat }} 分带它看医生吧
       </div>
 
-      <!-- 三条进度条（daisyUI progress 已被 exclude，手绘）；成长条带阶段刻度 -->
+      <!-- 三条进度条（daisyUI progress 已被 exclude，手绘）；成长条只留两端刻度 -->
       <div class="flex flex-col gap-2.5">
         <div v-for="bar in bars" :key="bar.key">
           <div class="mb-1 flex items-baseline justify-between text-sm">
@@ -486,10 +484,8 @@ const actions = computed(() => {
               <div class="h-2 rounded-full" :class="bar.tint" :style="{ width: bar.width }"></div>
             </div>
             <template v-if="bar.key === 'growth'">
-              <i
-                class="absolute top-1/2 h-3.5 w-px -translate-y-1/2 bg-base-content/30"
-                :style="{ left: juvenileTick }"
-              ></i>
+              <!-- 两端刻度（起点 / 封顶 180）：Ruling 20 删掉中间固定刻度 -->
+              <i class="absolute top-1/2 left-0 h-3.5 w-px -translate-y-1/2 bg-base-content/30"></i>
               <i class="absolute top-1/2 right-0 h-3.5 w-px -translate-y-1/2 bg-base-content/30"></i>
             </template>
           </div>
@@ -522,8 +518,8 @@ const actions = computed(() => {
       </div>
     </template>
 
-    <!-- 开箱揭晓：领养 POST 成功后挂载，怎么关都在 finishAdopt 落地 -->
-    <PetRevealDialog v-if="reveal" :pet="reveal.pet" @close="finishAdopt" />
+    <!-- 开箱揭晓：领养 POST 成功后挂载，怎么关都在 finishAdopt 落地；sleep 传进去，夜间揭晓直接进睡姿 -->
+    <PetRevealDialog v-if="reveal" :pet="reveal.pet" :sleep="sleeping" @close="finishAdopt" />
 
     <!-- 图鉴 + 纪念册 -->
     <PetCollectionDialog

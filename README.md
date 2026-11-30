@@ -53,6 +53,7 @@ bash build.sh        # Windows 用 .\build.ps1；产出 dist/good-habit-linux-am
 
 - 源文件：`web/pets/<species>/`（chick 小鸡 / duck 小鸭 / cat 小猫 / dog 小狗；手写 RML：`rive.yaml` + `scene.rml`）。每个文件两个画板——角色画板（缩略图）与环境画板 `Scene`（宠物页舞台）。
 - 产物：`web/public/pets/<species>.riv`（**已提交**，部署机不需要 Rive CLI；缺文件时页面显示表情占位，不阻塞）。
+- 静态缩略图：`web/public/pets/thumbs/`（12 品种 × 3 毛色 × 5 阶段共 180 张静帧 PNG，**已提交**）。发布 `.riv` 每次加载先播 ~2.5s 黑底 logo，运行时离屏渲染躲不开，所以缩略图改由 `web/pets/gen-thumbs.mts` 用 Rive CLI 从工程预渲染（无水印），运行时按约定 URL 直接读图；重跑 `cd web && node pets/gen-thumbs.mts`。
 - 改了素材要重新发布（需 Rive 账号；免费计划每月 50 次发布额度，自检不计额度）：
 
   ```bash
@@ -82,7 +83,7 @@ internal/
   webui/            前端构建产物 embed（dist/）
 web/                Vue 3 + TypeScript + Vite + Tailwind/daisyUI 源码
   pets/             宠物 Rive 素材源文件（手写 RML）
-  public/pets/      发布好的 .riv（随前端一起打进二进制）
+  public/pets/      发布好的 .riv + 预渲染缩略图 thumbs/（随前端一起打进二进制）
 migrations/         SQL 迁移（embed 进二进制）
 deploy/             systemd / Litestream / restore 脚本 / 部署文档
 ```
