@@ -72,8 +72,8 @@ func TestDeriveDecay(t *testing.T) {
 	// 同一时点把锚点成长垫到 170：被动 +30 触 GrowthMax 封顶，阶段成年。
 	st2 := st
 	st2.Growth = 170
-	if d := Derive(st2, A+tenYears); d.Growth != GrowthMax || d.Stage != 2 {
-		t.Errorf("+10y growth=170: Growth=%d Stage=%d, want 180/2", d.Growth, d.Stage)
+	if d := Derive(st2, A+tenYears); d.Growth != GrowthMax || d.Stage != 4 {
+		t.Errorf("+10y growth=170: Growth=%d Stage=%d, want 180/4", d.Growth, d.Stage)
 	}
 }
 
@@ -143,12 +143,12 @@ func TestStageLevelsMood(t *testing.T) {
 	for _, tc := range []struct {
 		growth int64
 		want   int
-	}{{59, 0}, {60, 1}, {179, 1}, {180, 2}} {
+	}{{35, 0}, {36, 1}, {71, 1}, {72, 2}, {119, 2}, {120, 3}, {167, 3}, {168, 4}, {180, 4}} {
 		if got := StageOf(tc.growth); got != tc.want {
 			t.Errorf("StageOf(%d)=%d, want %d", tc.growth, got, tc.want)
 		}
 	}
-	for stage, want := range []string{"幼崽", "少年", "成年"} {
+	for stage, want := range []string{"幼崽", "幼年", "少年", "青年", "成年"} {
 		if got := StageName(stage); got != want {
 			t.Errorf("StageName(%d)=%q, want %q", stage, got, want)
 		}

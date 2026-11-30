@@ -15,15 +15,19 @@ type Derived struct {
 	Sick                         bool
 	Hunger, Dirt                 int    // 0 正常 / 1 警告 / 2 严重
 	Mood                         string // sick | hungry | dirty | happy
-	Stage                        int    // 0 幼崽 / 1 少年 / 2 成年
+	Stage                        int    // 0 幼崽 / 1 幼年 / 2 少年 / 3 青年 / 4 成年
 }
 
-// 阈值常量（设计文档 §4.2/§4.3）。
+// 阈值常量（设计文档 §4.2/§4.3；阶段 5 档见 §16.1）。
 const (
-	GrowthMax     int64 = 180 // 成长封顶
-	StageJuvenile int64 = 60  // 进入少年阶段的成长值
-	WarnLevel     int64 = 40  // 低于此值出 1 级警告
-	SevereLevel   int64 = 15  // 低于此值出 2 级严重
+	GrowthMax int64 = 180 // 成长封顶
+	Stage1    int64 = 36  // ≥36 进幼年
+	Stage2    int64 = 72  // ≥72 进少年
+	Stage3    int64 = 120 // ≥120 进青年
+	Stage4    int64 = 168 // ≥168 进成年
+
+	WarnLevel   int64 = 40 // 低于此值出 1 级警告
+	SevereLevel int64 = 15 // 低于此值出 2 级严重
 )
 
 // ProfileOf 性格 → 结算档案；未知 key（含空串）一律回落默认档案。
@@ -109,12 +113,16 @@ func Derive(st State, now int64) Derived {
 	}
 }
 
-// StageOf 成长值 → 阶段：≥180 成年、≥60 少年、否则幼崽。
+// StageOf 成长值 → 阶段：≥168 成年、≥120 青年、≥72 少年、≥36 幼年、否则幼崽。
 func StageOf(growth int64) int {
 	switch {
-	case growth >= GrowthMax:
+	case growth >= Stage4:
+		return 4
+	case growth >= Stage3:
+		return 3
+	case growth >= Stage2:
 		return 2
-	case growth >= StageJuvenile:
+	case growth >= Stage1:
 		return 1
 	default:
 		return 0
@@ -127,8 +135,12 @@ func StageName(stage int) string {
 	case 0:
 		return "幼崽"
 	case 1:
-		return "少年"
+		return "幼年"
 	case 2:
+		return "少年"
+	case 3:
+		return "青年"
+	case 4:
 		return "成年"
 	default:
 		return ""
