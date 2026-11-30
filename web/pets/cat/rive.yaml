@@ -1,0 +1,5 @@
+name: cat
+main: Cat
+logs:
+  file: build/rive.log
+  problems: build/problems.log

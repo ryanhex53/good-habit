@@ -1,0 +1,78 @@
+<Rive version="1" kind="fragment">
+    <!-- =====================================================================================
+         data.rml — root data elements for the cat pet (ids share one namespace with scene.rml).
+
+         ViewModel "Pet" is the host contract (brief §2, names verbatim):
+           stage  Enum  baby, infant, juvenile, teen, adult
+           mood   Enum  happy, hungry, dirty, sick
+           sleep  Boolean
+           variant Enum common, rare, ultra
+           primary / secondary / accent  Color   (body / belly / stripes-earInner-patches)
+           react  Trigger   (tap reaction)      act  Trigger  (feed / bath / treat reaction)
+           prefersReducedMotion Boolean
+         Extension (documented for the integrator):
+           breed  Enum  orange, tabby, ragdoll, british, calico
+                  -> picks stripes / mask / patches / round face / eye colour. Default orange.
+         ===================================================================================== -->
+
+    <!-- ---------- enums ---------- -->
+    <DataEnumCustom name="Stage" id="0:60">
+        <DataEnumValue key="baby"     value="Baby"     id="0:61"/>
+        <DataEnumValue key="infant"   value="Infant"   id="0:62"/>
+        <DataEnumValue key="juvenile" value="Juvenile" id="0:63"/>
+        <DataEnumValue key="teen"     value="Teen"     id="0:64"/>
+        <DataEnumValue key="adult"    value="Adult"    id="0:65"/>
+    </DataEnumCustom>
+
+    <DataEnumCustom name="Mood" id="0:70">
+        <DataEnumValue key="happy"  value="Happy"  id="0:71"/>
+        <DataEnumValue key="hungry" value="Hungry" id="0:72"/>
+        <DataEnumValue key="dirty"  value="Dirty"  id="0:73"/>
+        <DataEnumValue key="sick"   value="Sick"   id="0:74"/>
+    </DataEnumCustom>
+
+    <DataEnumCustom name="Variant" id="0:80">
+        <DataEnumValue key="common" value="Common" id="0:81"/>
+        <DataEnumValue key="rare"   value="Rare"   id="0:82"/>
+        <DataEnumValue key="ultra"  value="Ultra"  id="0:83"/>
+    </DataEnumCustom>
+
+    <DataEnumCustom name="Breed" id="0:90">
+        <DataEnumValue key="orange"  value="Orange"  id="0:91"/>
+        <DataEnumValue key="tabby"   value="Tabby"   id="0:92"/>
+        <DataEnumValue key="ragdoll" value="Ragdoll" id="0:93"/>
+        <DataEnumValue key="british" value="British" id="0:94"/>
+        <DataEnumValue key="calico"  value="Calico"  id="0:95"/>
+    </DataEnumCustom>
+
+    <!-- ---------- the host's whole contract with the file: these names ---------- -->
+    <ViewModel defaultInstanceId="0:182" name="Pet" id="0:170">
+        <ViewModelPropertyEnumCustom enumId="0:60" name="stage" id="0:171"/>
+        <ViewModelPropertyEnumCustom enumId="0:70" name="mood" id="0:172"/>
+        <ViewModelPropertyBoolean name="sleep" id="0:173"/>
+        <ViewModelPropertyEnumCustom enumId="0:80" name="variant" id="0:174"/>
+        <ViewModelPropertyColor name="primary" id="0:175"/>
+        <ViewModelPropertyColor name="secondary" id="0:176"/>
+        <ViewModelPropertyColor name="accent" id="0:177"/>
+        <ViewModelPropertyTrigger name="react" id="0:178"/>
+        <ViewModelPropertyTrigger name="act" id="0:179"/>
+        <ViewModelPropertyBoolean name="prefersReducedMotion" id="0:180"/>
+        <ViewModelPropertyEnumCustom enumId="0:90" name="breed" id="0:181"/>
+
+        <!-- default instance: orange cat, common coat, baby, happy, awake.
+             colours = catalog.ts 'cat:orange' common  #F0A04B / #FBE3C3 / #D9772A -->
+        <ViewModelInstance exports="true" name="Default" id="0:182">
+            <ViewModelInstanceEnum propertyValue="0:61" viewModelPropertyId="0:171"/>
+            <ViewModelInstanceEnum propertyValue="0:71" viewModelPropertyId="0:172"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:173"/>
+            <ViewModelInstanceEnum propertyValue="0:81" viewModelPropertyId="0:174"/>
+            <ViewModelInstanceColor propertyValue="FFF0A04B" viewModelPropertyId="0:175"/>
+            <ViewModelInstanceColor propertyValue="FFFBE3C3" viewModelPropertyId="0:176"/>
+            <ViewModelInstanceColor propertyValue="FFD9772A" viewModelPropertyId="0:177"/>
+            <ViewModelInstanceTrigger propertyValue="0" viewModelPropertyId="0:178"/>
+            <ViewModelInstanceTrigger propertyValue="0" viewModelPropertyId="0:179"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:180"/>
+            <ViewModelInstanceEnum propertyValue="0:91" viewModelPropertyId="0:181"/>
+        </ViewModelInstance>
+    </ViewModel>
+</Rive>
