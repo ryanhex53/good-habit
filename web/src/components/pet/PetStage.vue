@@ -8,6 +8,10 @@
 // - act（投喂 / 洗澡 / 治疗成功后父组件调 fireAct()）：素材按触发瞬间的心境选动画
 //   （hungry→吃 / dirty→洗 / sick→治疗 / happy→开心），而状态机的触发器要到下一帧推进才被消费，
 //   所以必须先 fire、再改心境，并把心境保持到动画播完，否则会播成通用「开心」。
+// - 开屏封面：免费计划的 .riv 每次实例加载先播 ~2.5s 黑底 Rive logo（运行时无跳过选项）——
+//   挂载后在画布上叠一张同款静帧（thumbs 预渲染 PNG，pointer-events:none 不挡素材内的 HitArea
+//   listener），实例 Load 后固定 2800ms 开始 400ms 淡出（prefers-reduced-motion 直接隐藏），
+//   淡出完 display:none 不再挡点击。静帧加载失败则不叠。
 // - 加载失败（.riv 缺失 / wasm 起不来）→ 显示表情占位（fallback 插槽可替换）并 emit('failed')。
 // - 离屏暂停不用自己写：运行时在 document.visibilitychange 时自己停 / 续 rAF。
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -22,6 +26,7 @@ import {
   type PetMoodKey,
   type PetStageLevel,
 } from './riveHost'
+import { petThumbUrl } from './thumbnail'
 import type { PetSpeciesKey, PetVariant } from '../../types'
 
 const props = withDefaults(
@@ -43,10 +48,43 @@ const emit = defineEmits<{ (e: 'failed'): void }>()
 
 const ACT_HOLD_MS = 1200 // 素材里 act 一次性动画最长 72 帧；播完前再触发本来也会被素材丢弃
 const LOAD_TIMEOUT = 8000 // wasm / 文件加载既不回调 Load 也不回调 LoadError 时的保险
+const COVER_DELAY_MS = 2800 // 开屏实测 ≤2.5s：Load 后固定等这么久再淡出（留余量）
+const COVER_FADE_MS = 400 // 封面淡出时长
 
 const canvas = ref<HTMLCanvasElement | null>(null)
 const failed = ref(false)
 const emoji = computed(() => SPECIES_EMOJI[props.species])
+
+// ---- 开屏封面：静帧加载成功才叠；Load 后固定延时淡出，淡出完整个移除 ----
+const coverUrl = computed(() => petThumbUrl(props.species, props.breed, props.variant, props.stage))
+const coverLoaded = ref(false) // <img> 加载完成（否则保持透明，别闪破图）
+const coverFade = ref(false) // 开始淡出
+const coverGone = ref(false) // 淡出完成 / 加载失败：整个移除
+let coverTimer: ReturnType<typeof setTimeout> | undefined
+let coverFadeTimer: ReturnType<typeof setTimeout> | undefined
+
+function resetCover(): void {
+  clearTimeout(coverTimer)
+  clearTimeout(coverFadeTimer)
+  coverLoaded.value = false
+  coverFade.value = false
+  coverGone.value = false
+}
+
+function scheduleCoverFade(): void {
+  clearTimeout(coverTimer)
+  clearTimeout(coverFadeTimer)
+  coverTimer = setTimeout(() => {
+    if (reducedMotion.value) {
+      coverGone.value = true // 减少动态：直接隐藏不动画
+      return
+    }
+    coverFade.value = true
+    coverFadeTimer = setTimeout(() => {
+      coverGone.value = true
+    }, COVER_FADE_MS)
+  }, COVER_DELAY_MS)
+}
 
 let rive: Rive | null = null
 let vmi: ViewModelInstance | null = null
@@ -103,6 +141,8 @@ watch(() => props.size, fitSurface, { flush: 'post' })
 function teardown(): void {
   clearTimeout(loadTimer)
   clearTimeout(actTimer)
+  clearTimeout(coverTimer)
+  clearTimeout(coverFadeTimer)
   actHeld = false
   rive?.cleanup()
   rive = null
@@ -112,12 +152,14 @@ function teardown(): void {
 function fail(): void {
   if (failed.value) return
   teardown()
+  coverGone.value = true // 画布换成了表情占位：封面别再浮在它上面
   failed.value = true
   emit('failed')
 }
 
 async function mount(): Promise<void> {
   const gen = ++generation
+  resetCover()
   const loaded = await Promise.all([loadRive(), petRiveBuffer(props.species)]).catch((e: unknown) => {
     console.warn('[pet-rive]', e)
     return null
@@ -130,35 +172,44 @@ async function mount(): Promise<void> {
   const el = canvas.value
   if (disposed || failed.value || gen !== generation || !el) return
 
-  const r = new m.Rive({
-    canvas: el,
-    buffer,
-    artboard: SCENE_ARTBOARD,
-    stateMachine: SCENE_STATE_MACHINE,
-    autoplay: true,
-    autoBind: true,
-    // 默认运行时会在画布上 preventDefault touchstart：既挡住手机上从舞台开始的页面滚动，
-    // 也会吞掉外层按钮的 click（气泡台词出不来）。打开后滚动与 click 都照常。
-    isTouchScrollEnabled: true,
-    layout: new m.Layout({ fit: m.Fit.Contain, alignment: m.Alignment.Center }),
-    // Load 在第一次推进 / 绘制之前触发：此刻写值，首帧就是目标阶段与毛色（契约：三色必须在首帧前设好）
-    onLoad: () => {
-      if (disposed || gen !== generation) return
-      clearTimeout(loadTimer)
-      vmi = r.viewModelInstance
-      if (!vmi) {
+  let r: Rive
+  try {
+    r = new m.Rive({
+      canvas: el,
+      buffer,
+      artboard: SCENE_ARTBOARD,
+      stateMachine: SCENE_STATE_MACHINE,
+      autoplay: true,
+      autoBind: true,
+      // 默认运行时会在画布上 preventDefault touchstart：既挡住手机上从舞台开始的页面滚动，
+      // 也会吞掉外层按钮的 click（气泡台词出不来）。打开后滚动与 click 都照常。
+      isTouchScrollEnabled: true,
+      layout: new m.Layout({ fit: m.Fit.Contain, alignment: m.Alignment.Center }),
+      // Load 在第一次推进 / 绘制之前触发：此刻写值，首帧就是目标阶段与毛色（契约：三色必须在首帧前设好）
+      onLoad: () => {
+        if (disposed || gen !== generation) return
+        clearTimeout(loadTimer)
+        vmi = r.viewModelInstance
+        if (!vmi) {
+          fail()
+          return
+        }
+        fitSurface()
+        push()
+        scheduleCoverFade() // 实例加载成功：开屏倒计时开始，2800ms 后淡出封面
+      },
+      onLoadError: (e) => {
+        console.warn('[pet-rive] load error:', e.data)
+        if (disposed || gen !== generation) return
         fail()
-        return
-      }
-      fitSurface()
-      push()
-    },
-    onLoadError: (e) => {
-      console.warn('[pet-rive] load error:', e.data)
-      if (disposed || gen !== generation) return
-      fail()
-    },
-  })
+      },
+    })
+  } catch (e) {
+    // new Rive 同步抛错（如 buffer 解析失败）：不兜底会变成未捕获异常，舞台永远黑着
+    console.warn('[pet-rive]', e)
+    if (!disposed && gen === generation) fail()
+    return
+  }
   // 立刻记下实例：加载途中卸载 / 超时也能被 teardown 回收
   rive = r
   loadTimer = setTimeout(() => {
@@ -214,7 +265,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <span class="flex items-center justify-center" :style="{ width: size + 'px', height: size + 'px' }">
+  <span class="relative flex items-center justify-center" :style="{ width: size + 'px', height: size + 'px' }">
     <canvas
       v-if="!failed"
       ref="canvas"
@@ -222,8 +273,24 @@ onBeforeUnmount(() => {
       :style="{ width: size + 'px', height: size + 'px' }"
       aria-hidden="true"
     />
+    <!-- 开屏封面：同款静帧盖住黑底 logo；加载失败不叠（error → 移除），淡出完整个移除不挡点击 -->
+    <img
+      v-if="!failed && !coverGone"
+      :src="coverUrl"
+      class="pointer-events-none absolute top-0 left-0"
+      :width="size"
+      :height="size"
+      :class="coverLoaded && !coverFade ? 'opacity-100' : 'opacity-0'"
+      :style="{ transition: `opacity ${COVER_FADE_MS}ms ease-out` }"
+      alt=""
+      aria-hidden="true"
+      draggable="false"
+      decoding="async"
+      @load="coverLoaded = true"
+      @error="coverGone = true"
+    />
     <!-- 加载失败：同样大小的框里放表情占位 -->
-    <slot v-else name="fallback" :emoji="emoji" :size="size">
+    <slot v-else-if="failed" name="fallback" :emoji="emoji" :size="size">
       <span class="leading-none" :style="{ fontSize: Math.round(size * 0.5) + 'px' }" aria-hidden="true">
         {{ emoji }}
       </span>

@@ -39,7 +39,7 @@ export const SPECIES_EMOJI: Record<PetSpeciesKey, string> = {
 interface SpeciesRive {
   /** `web/public/pets/<file>.riv` */
   file: string
-  /** 角色画板（透明底、PetSM）：缩略图用 */
+  /** 角色画板（透明底、PetSM）：构建期缩略图从它截帧（gen-thumbs.mts），运行时舞台只用 Scene */
   artboard: string
 }
 

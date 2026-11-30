@@ -1,5 +1,6 @@
 <script setup lang="ts">
-// 宠物缩略图：petThumbnail() 离屏渲染的静帧 <img>，按 物种:品种:毛色:阶段 缓存；加载中留空，失败显示表情占位。
+// 宠物缩略图：构建期预渲染的静帧 PNG（gen-thumbs.mts 产物，petThumbnail() 按 URL 校验存在），
+// 按 物种:品种:毛色:阶段 缓存；加载中留空，失败显示表情占位。
 // - 替代原来所有静态位置的 PetSprite（首页卡 / 总览卡 / 领养卡 / 图鉴 / 纪念册）；要动的舞台用 PetStage。
 // - backdrop：形象后垫一枚柔和圆盘（等价于旧 PetSprite 的 backdrop prop）——近白毛色在白色纸面上会隐身，
 //   白色表面上的小图才开；剪影（brightness-0）不垫。

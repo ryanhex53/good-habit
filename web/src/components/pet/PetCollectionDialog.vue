@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 图鉴 + 纪念册弹窗。图鉴按目录顺序「品种 × 毛色」36 格常驻：已发现的画形象（阶段取养到的最高阶段），
 // 未发现的画剪影 +「???」；纪念册列出已送去宠物乐园的每一只。
-// - 形象是 Rive 离屏渲染的静帧（PetThumb → petThumbnail()，按 物种:品种:毛色:阶段 缓存）。
+// - 形象是构建期预渲染的静帧 PNG（PetThumb → petThumbnail() 按约定 URL 校验存在，缓存按 物种:品种:毛色:阶段）。
 // - 白色弹窗上近白毛色会隐身：已发现的形象一律垫圆盘（backdrop）；剪影本身是黑的，不垫。
 // - 数据由父组件拉取（/api/pet/collection），这里只负责画。
 import { computed } from 'vue'
