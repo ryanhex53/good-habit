@@ -69,6 +69,7 @@ function resetCover(): void {
   coverLoaded.value = false
   coverFade.value = false
   coverGone.value = false
+  coverReactQueued = false
 }
 
 function scheduleCoverFade(): void {
@@ -77,13 +78,22 @@ function scheduleCoverFade(): void {
   coverTimer = setTimeout(() => {
     if (reducedMotion.value) {
       coverGone.value = true // 减少动态：直接隐藏不动画
+      flushQueuedCoverReact()
       return
     }
     coverFade.value = true
     coverFadeTimer = setTimeout(() => {
       coverGone.value = true
+      flushQueuedCoverReact()
     }, COVER_FADE_MS)
   }, COVER_DELAY_MS)
+}
+
+// 封面完全撤掉后补播封面窗口里排队的点击反应（见 handleTapWhileCovered）
+function flushQueuedCoverReact(): void {
+  if (!coverReactQueued) return
+  coverReactQueued = false
+  fireReact()
 }
 
 let rive: Rive | null = null
@@ -247,7 +257,16 @@ function fireReact(): void {
   vmi?.trigger('react')?.trigger()
 }
 
-defineExpose({ fireAct, fireReact })
+// 点击落在开屏封面窗口里：素材内 listener 确实会播跳跳，但在封面后面、看不见——像「点了没反应」。
+// 不能提前撤封面（下面的开屏还在播，撤了只会露出黑屏）——把这次点击记下，封面淡出完成后立刻补播。
+let coverReactQueued = false
+
+function handleTapWhileCovered(): void {
+  if (coverGone.value) return // 封面已撤：素材内 listener 已经直接响应过，不用补
+  coverReactQueued = true
+}
+
+defineExpose({ fireAct, fireReact, handleTapWhileCovered })
 
 onMounted(() => {
   motionQuery.addEventListener('change', onMotionChange)

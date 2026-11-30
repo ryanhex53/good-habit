@@ -267,6 +267,7 @@ async function openCollection() {
 function onTap(e: MouseEvent) {
   const cur = pet.value
   if (!cur) return
+  stage.value?.handleTapWhileCovered() // 开屏封面窗口内的点击：排队到封面撤掉后补播（见 PetStage）
   if (e.detail === 0) stage.value?.fireReact()
   tapText.value = tapLine(cur)
   if (tapTimer !== undefined) clearTimeout(tapTimer)
