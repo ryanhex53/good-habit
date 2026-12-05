@@ -7,19 +7,18 @@
 //   cd web && node pets/gen-thumbs.mts
 //
 // 做什么：
-// - 枚举 12 品种（chicken:yellow、duck:yellow、cat×5、dog×5）×3 毛色 ×5 阶段 = 180 张；
-// - 每个工程一个 `rive . --commands` 会话连拍（chick 15 / duck 15 / cat 75 / dog 75）：
-//   `data` 一次一行设 stage/variant/breed/三色/mood/sleep/prefersReducedMotion，`advance 90`
-//   让交叉淡变落定（阶段 400ms + 品种 200ms）再 `screenshot`；
-// - --scale=0.384：画板 500×500 → 输出 192×192（缩略图最大显示 96px × 2 倍 DPR）；
-// - CLI 渲染背景是不透明 #1D1D1D（无透明渲染选项）：拍完逐张把【精确等于】#1D1D1D 的像素
-//   alpha 置 0，其余不动。两个已知瑕疵按裁决接受：抗锯齿边缘留一圈暗色描边（96px 显示不可见）、
-//   地面阴影椭圆与底色同值会一起消失（缩略图无妨）。
-// - 产物 web/public/pets/thumbs/<species>-<breed>-<variant>-<stage>.png（species 用后端 key
-//   chicken/duck/cat/dog，stage 用数字 0–4，与 thumbnail.ts 的 URL 拼法一致）。
-// 零依赖：PNG 解码/重编码用 node:zlib 手写（192×192 RGBA 很小），不引 native 依赖。
+// 1. 180 张带环境背景的正式预览图（12 品种 × 3 毛色 × 5 阶段）：
+//    - 每个工程一个 `rive . --artboard=Scene --commands --scale=0.48`（240×240）会话连拍；
+//    - 直接保留完整的 Scene 环境背景（无抠色黑边、无实心黑影椭圆；同时在 PetStage 开屏封面时
+//      100% 遮住底层黑底 Rive logo 并无缝淡出衔接到实时舞台）。
+//    - 产物：web/public/pets/thumbs/<species>-<breed>-<variant>-<stage>.png
+// 2. 12 张透明底剪影图（每品种 1 张，供图鉴未发现格 `brightness-0` 使用）：
+//    - 从默认角色画板（无背景）以 stage=baby、common 截帧，抠掉 #1D1D1D 背景与地面阴影椭圆，
+//      得到干净的纯角色轮廓。
+//    - 产物：web/public/pets/thumbs/sil-<species>-<breed>.png
+// 零依赖：剪影 PNG 抠图用 node:zlib 手写，不引 native 依赖。
 import { spawn } from 'node:child_process'
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -27,7 +26,8 @@ import { crc32, deflateSync, inflateSync } from 'node:zlib'
 import { palette } from '../src/components/pet/catalog.ts'
 
 const RIVE_EXE = 'C:/Users/Ryan/.rive/bin/rive.exe'
-const SCALE = 0.384 // 500×500 画板 → 192×192
+const SCENE_SCALE = 0.48 // 500×500 Scene 画板 → 240×240（兼顾 96px@2x 缩略图与 220px 舞台开屏封面）
+const SIL_SCALE = 0.384 // 500×500 角色画板 → 192×192（图鉴剪影 56px 显示）
 const SETTLE_FRAMES = 90 // 每次改完 data 推进的帧数（60fps 下 1.5s，交叉淡变早已落定）
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
@@ -47,14 +47,14 @@ const STAGE_ENUM = ['baby', 'infant', 'juvenile', 'teen', 'adult'] as const
 
 // ---- Rive CLI 会话：一行命令 → 一行 ok/err 应答（stdout 只有应答，日志在 stderr，直接透传）----
 class Session {
-  private child: ReturnType<typeof spawn>
+  child: ReturnType<typeof spawn>
   private buf = ''
   private replies: string[] = []
   private wake: (() => void) | null = null
   private exit: Promise<number>
 
-  constructor(cwd: string) {
-    this.child = spawn(RIVE_EXE, ['.', '--commands', `--scale=${SCALE}`], {
+  constructor(cwd: string, args: string[]) {
+    this.child = spawn(RIVE_EXE, ['.', '--commands', ...args], {
       cwd,
       stdio: ['pipe', 'pipe', 'inherit'],
     })
@@ -97,7 +97,7 @@ class Session {
   }
 }
 
-// ---- PNG：零依赖解码（unfilter）→ 抠底色 → 重编码（每行 filter 0）----
+// ---- PNG：零依赖解码（unfilter）→ 剪影抠底 → 重编码（每行 filter 0）----
 interface Bitmap {
   width: number
   height: number
@@ -186,26 +186,50 @@ function encodeRgba(bmp: Bitmap): Buffer {
   ])
 }
 
-/** 把精确等于 #1D1D1D 的像素 alpha 置 0（CLI 渲染背景不透明；其余像素一律不动） */
-function stripBackground(bmp: Bitmap): number {
-  let cleared = 0
+/**
+ * 剪影专用抠底：把 CLI 背景（#1D1D1D）与地面阴影椭圆（12% 黑叠 #1D1D1D ≈ #191919）全部置透明，
+ * 保留的宠物本体统一转为纯黑（rgb=0,0,0），确保图鉴未发现格剪影干干净净、不带底影黑饼。
+ */
+function makeSilhouette(bmp: Bitmap): number {
+  let kept = 0
   for (let o = 0; o < bmp.rgba.length; o += 4) {
-    if (bmp.rgba[o] === 29 && bmp.rgba[o + 1] === 29 && bmp.rgba[o + 2] === 29 && bmp.rgba[o + 3] === 255) {
+    const r = bmp.rgba[o]
+    const g = bmp.rgba[o + 1]
+    const b = bmp.rgba[o + 2]
+    const max = Math.max(r, g, b)
+    const min = Math.min(r, g, b)
+    // #1D1D1D(29) 及地面阴影叠色(~25) 都是低亮度无色差深灰；所有宠物本体像素（含黑柴/哈士奇/黑眼）均高于此阈值或带色相
+    if (max <= 31 && max - min <= 2) {
+      bmp.rgba[o] = 0
+      bmp.rgba[o + 1] = 0
+      bmp.rgba[o + 2] = 0
       bmp.rgba[o + 3] = 0
-      cleared++
+    } else {
+      bmp.rgba[o] = 0
+      bmp.rgba[o + 1] = 0
+      bmp.rgba[o + 2] = 0
+      bmp.rgba[o + 3] = 255
+      kept++
     }
   }
-  return cleared
+  return kept
 }
 
-// ---- 主流程：每工程一个会话连拍 → 统一抠色 → 写入 thumbs/ ----
+// ---- 主流程：每工程拍 Scene 预览图 + 裸画板剪影图 → 写入 thumbs/ ----
 function frameName(species: string, breed: string, variant: string, stage: number): string {
   return `${species}-${breed}-${variant}-${stage}.png`
 }
 
-async function shootSession(spec: (typeof SPECIES)[number], staging: string): Promise<string[]> {
+function silhouetteName(species: string, breed: string): string {
+  return `sil-${species}-${breed}.png`
+}
+
+async function shootScenes(spec: (typeof SPECIES)[number], staging: string): Promise<string[]> {
   const written: string[] = []
-  const session = new Session(path.resolve(scriptDir, spec.riveFile))
+  const session = new Session(path.resolve(scriptDir, spec.riveFile), [
+    '--artboard=Scene',
+    `--scale=${SCENE_SCALE}`,
+  ])
   try {
     for (const breed of spec.breeds) {
       for (const variant of VARIANTS) {
@@ -213,7 +237,7 @@ async function shootSession(spec: (typeof SPECIES)[number], staging: string): Pr
         for (let stage = 0; stage < STAGE_ENUM.length; stage++) {
           await session.cmd(`data stage=${STAGE_ENUM[stage]}`)
           await session.cmd(`data variant=${variant}`)
-          if (spec.breeds.length > 1) await session.cmd(`data breed=${breed}`) // 鸡/鸭没有 breed 属性
+          if (spec.breeds.length > 1) await session.cmd(`data breed=${breed}`)
           await session.cmd(`data primary=${p.body.slice(1)}`)
           await session.cmd(`data secondary=${p.belly.slice(1)}`)
           await session.cmd(`data accent=${p.accent.slice(1)}`)
@@ -235,34 +259,67 @@ async function shootSession(spec: (typeof SPECIES)[number], staging: string): Pr
   return written
 }
 
+async function shootSilhouettes(spec: (typeof SPECIES)[number], staging: string): Promise<string[]> {
+  const written: string[] = []
+  const session = new Session(path.resolve(scriptDir, spec.riveFile), [`--scale=${SIL_SCALE}`])
+  try {
+    for (const breed of spec.breeds) {
+      const p = palette(spec.key, breed, 'common')
+      await session.cmd('data stage=baby')
+      await session.cmd('data variant=common')
+      if (spec.breeds.length > 1) await session.cmd(`data breed=${breed}`)
+      await session.cmd(`data primary=${p.body.slice(1)}`)
+      await session.cmd(`data secondary=${p.belly.slice(1)}`)
+      await session.cmd(`data accent=${p.accent.slice(1)}`)
+      await session.cmd('data mood=happy')
+      await session.cmd('data sleep=false')
+      await session.cmd('data prefersReducedMotion=true')
+      await session.cmd(`advance ${SETTLE_FRAMES}`)
+      const out = path.join(staging, silhouetteName(spec.key, breed))
+      await session.cmd(`screenshot ${out.replaceAll('\\', '/')}`)
+      written.push(out)
+    }
+    await session.close()
+  } catch (e) {
+    session.child.kill()
+    throw e
+  }
+  return written
+}
+
 async function main(): Promise<void> {
   const staging = await mkdtemp(path.join(tmpdir(), 'pet-thumbs-'))
   try {
-    const expectTotal = SPECIES.reduce((n, s) => n + s.breeds.length * VARIANTS.length * STAGE_ENUM.length, 0)
-    const frames: string[] = []
+    const expectScenes = SPECIES.reduce((n, s) => n + s.breeds.length * VARIANTS.length * STAGE_ENUM.length, 0)
+    const expectSils = SPECIES.reduce((n, s) => n + s.breeds.length, 0)
+    const sceneFrames: string[] = []
+    const silFrames: string[] = []
+
     for (const spec of SPECIES) {
-      const shot = await shootSession(spec, staging)
-      console.log(`${spec.riveFile}: ${shot.length} 帧`)
-      frames.push(...shot)
+      const shot = await shootScenes(spec, staging)
+      const sils = await shootSilhouettes(spec, staging)
+      console.log(`${spec.riveFile}: ${shot.length} 张场景图 + ${sils.length} 张剪影`)
+      sceneFrames.push(...shot)
+      silFrames.push(...sils)
     }
-    if (frames.length !== expectTotal) {
-      throw new Error(`帧数不对：${frames.length} ≠ ${expectTotal}`)
+    if (sceneFrames.length !== expectScenes) {
+      throw new Error(`场景帧数不对：${sceneFrames.length} ≠ ${expectScenes}`)
+    }
+    if (silFrames.length !== expectSils) {
+      throw new Error(`剪影帧数不对：${silFrames.length} ≠ ${expectSils}`)
     }
 
     await mkdir(thumbsDir, { recursive: true })
-    let minClear = Number.POSITIVE_INFINITY
-    let maxClear = 0
-    for (const f of frames) {
-      const bmp = decodeRgba(await readFile(f))
-      if (bmp.width !== 192 || bmp.height !== 192) throw new Error(`${f} 尺寸 ${bmp.width}×${bmp.height} ≠ 192×192`)
-      const cleared = stripBackground(bmp)
-      minClear = Math.min(minClear, cleared)
-      maxClear = Math.max(maxClear, cleared)
-      const out = path.join(thumbsDir, path.basename(f))
-      await writeFile(out, encodeRgba(bmp))
-      console.log(`${path.basename(f)}  透明 ${cleared}px`)
+    for (const f of sceneFrames) {
+      await copyFile(f, path.join(thumbsDir, path.basename(f)))
     }
-    console.log(`完成：${frames.length} 张 → ${thumbsDir}（单张透明像素 ${minClear}–${maxClear}）`)
+    for (const f of silFrames) {
+      const bmp = decodeRgba(await readFile(f))
+      const kept = makeSilhouette(bmp)
+      await writeFile(path.join(thumbsDir, path.basename(f)), encodeRgba(bmp))
+      console.log(`${path.basename(f)}  剪影有效像素 ${kept}px`)
+    }
+    console.log(`完成：${sceneFrames.length} 张场景预览图 + ${silFrames.length} 张剪影 → ${thumbsDir}`)
   } finally {
     await rm(staging, { recursive: true, force: true })
   }
@@ -273,6 +330,7 @@ async function lint(): Promise<void> {
   const expect = new Set<string>()
   for (const spec of SPECIES) {
     for (const breed of spec.breeds) {
+      expect.add(silhouetteName(spec.key, breed))
       for (const variant of VARIANTS) {
         for (let stage = 0; stage < STAGE_ENUM.length; stage++) {
           expect.add(frameName(spec.key, breed, variant, stage))

@@ -57,7 +57,7 @@ const discovered = computed(() =>
                 <span v-if="v.bestStage === STAGE_ADULT" class="status-chip px-2">养到成年</span>
                 <span v-if="v.rarity === RARITY_ULTRA" class="absolute top-0 right-0 text-sm">✨</span>
               </template>
-              <!-- 未发现：剪影 + ???（形状不随毛色变，统一取 common 少渲染 2/3） -->
+              <!-- 未发现：透明底剪影 + ???（专读 sil-<species>-<breed>.png，避免带环境背景图变成纯灰方块） -->
               <template v-else>
                 <PetThumb
                   class="pet-silhouette mx-auto brightness-0 opacity-20"
@@ -66,6 +66,7 @@ const discovered = computed(() =>
                   variant="common"
                   :stage="0"
                   :size="56"
+                  silhouette
                 />
                 <p class="text-xs text-base-content/50">???</p>
               </template>

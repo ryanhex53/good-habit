@@ -9,7 +9,7 @@
 // - 同一 key 的并发请求合并成一个 Promise；失败不锁存（从缓存删掉，下次调用重试）。
 import type { PetSpeciesKey, PetStageLevel, PetVariant } from '../../types'
 
-/** 缩略图约定 URL（PetStage 的开屏封面也用它；缺图时 <img> 会走 error） */
+/** 缩略图约定 URL（带环境背景的 Scene 静帧；PetStage 的开屏封面也用它；缺图时 <img> 会走 error） */
 export function petThumbUrl(
   species: PetSpeciesKey,
   breed: string,
@@ -19,6 +19,11 @@ export function petThumbUrl(
   return `/pets/thumbs/${species}-${breed}-${variant}-${stage}.png`
 }
 
+/** 透明底剪影约定 URL（仅 12 张，专供图鉴未发现格 brightness-0 剪影使用） */
+export function petSilhouetteUrl(species: PetSpeciesKey, breed: string): string {
+  return `/pets/thumbs/sil-${species}-${breed}.png`
+}
+
 async function exists(url: string): Promise<boolean> {
   const r = await fetch(url, { method: 'HEAD' })
   return r.ok && /image\/png/i.test(r.headers.get('content-type') ?? '')
@@ -26,16 +31,9 @@ async function exists(url: string): Promise<boolean> {
 
 const cache = new Map<string, Promise<string>>()
 
-export function petThumbnail(
-  species: PetSpeciesKey,
-  breed: string,
-  variant: PetVariant,
-  stage: PetStageLevel,
-): Promise<string> {
-  const key = `${species}:${breed}:${variant}:${stage}`
+function cachedUrl(key: string, url: string): Promise<string> {
   let p = cache.get(key)
   if (!p) {
-    const url = petThumbUrl(species, breed, variant, stage)
     p = exists(url)
       .then((ok) => (ok ? url : ''))
       .catch(() => {
@@ -45,4 +43,17 @@ export function petThumbnail(
     cache.set(key, p)
   }
   return p
+}
+
+export function petThumbnail(
+  species: PetSpeciesKey,
+  breed: string,
+  variant: PetVariant,
+  stage: PetStageLevel,
+): Promise<string> {
+  return cachedUrl(`${species}:${breed}:${variant}:${stage}`, petThumbUrl(species, breed, variant, stage))
+}
+
+export function petSilhouette(species: PetSpeciesKey, breed: string): Promise<string> {
+  return cachedUrl(`sil:${species}:${breed}`, petSilhouetteUrl(species, breed))
 }

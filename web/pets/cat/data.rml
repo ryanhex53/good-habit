@@ -60,15 +60,15 @@
         <ViewModelPropertyEnumCustom enumId="0:90" name="breed" id="0:181"/>
 
         <!-- default instance: orange cat, common coat, baby, happy, awake.
-             colours = catalog.ts 'cat:orange' common  #F0A04B / #FBE3C3 / #D9772A -->
+             colours = catalog.ts 'cat:orange' common  #FF9E3D / #FFF3DE / #C85D0E -->
         <ViewModelInstance exports="true" name="Default" id="0:182">
             <ViewModelInstanceEnum propertyValue="0:61" viewModelPropertyId="0:171"/>
             <ViewModelInstanceEnum propertyValue="0:71" viewModelPropertyId="0:172"/>
             <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:173"/>
             <ViewModelInstanceEnum propertyValue="0:81" viewModelPropertyId="0:174"/>
-            <ViewModelInstanceColor propertyValue="FFF0A04B" viewModelPropertyId="0:175"/>
-            <ViewModelInstanceColor propertyValue="FFFBE3C3" viewModelPropertyId="0:176"/>
-            <ViewModelInstanceColor propertyValue="FFD9772A" viewModelPropertyId="0:177"/>
+            <ViewModelInstanceColor propertyValue="FFFF9E3D" viewModelPropertyId="0:175"/>
+            <ViewModelInstanceColor propertyValue="FFFFF3DE" viewModelPropertyId="0:176"/>
+            <ViewModelInstanceColor propertyValue="FFC85D0E" viewModelPropertyId="0:177"/>
             <ViewModelInstanceTrigger propertyValue="0" viewModelPropertyId="0:178"/>
             <ViewModelInstanceTrigger propertyValue="0" viewModelPropertyId="0:179"/>
             <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:180"/>

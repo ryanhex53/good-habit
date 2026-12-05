@@ -86,6 +86,7 @@ onMounted(async () => {
                   :variant="p.variant"
                   :stage="p.stage"
                   :size="28"
+                  shape="circle"
                   backdrop
                 />
                 <span class="min-w-0 truncate">{{ p.name }} · {{ p.stageName }}</span>

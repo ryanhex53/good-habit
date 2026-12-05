@@ -458,6 +458,7 @@ const actions = computed(() => {
             :variant="p.variant"
             :stage="p.stage"
             :size="32"
+            shape="circle"
             backdrop
           />
           <span class="max-w-20 truncate text-sm font-medium">{{ p.name }}</span>
@@ -476,6 +477,11 @@ const actions = computed(() => {
         >
           + 领养
         </button>
+        <button type="button" class="btn btn-outline btn-sm min-h-11 shrink-0 rounded-full px-3.5"
+          :disabled="busy"
+          @click="openCollection">
+          图鉴
+        </button>
       </nav>
 
       <!-- 舞台：暖色渐变纸面 + 草地弧线，形象站草地中央 -->
@@ -491,7 +497,7 @@ const actions = computed(() => {
         <div class="flex justify-center pt-10 pb-6">
           <button
             type="button"
-            class="cursor-pointer appearance-none rounded-full border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary"
+            class="cursor-pointer appearance-none overflow-hidden rounded-2xl border-0 bg-transparent p-0 shadow-sm ring-1 ring-base-content/10 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary"
             :aria-label="`摸摸${pet.name}`"
             @click="onTap"
           >
@@ -544,16 +550,12 @@ const actions = computed(() => {
         <div v-for="bar in bars" :key="bar.key">
           <div class="mb-1 flex items-baseline justify-between text-sm">
             <span class="text-base-content/70">{{ bar.label }}</span>
-            <span v-if="bar.value" class="text-xs text-base-content/55 tabular-nums">{{ bar.value }}</span>
+            <!-- <span v-if="bar.value" class="text-xs text-base-content/55 tabular-nums">{{ bar.value }}</span> -->
           </div>
           <div class="relative">
             <div class="h-2 rounded-full bg-base-200">
               <div class="h-2 rounded-full" :class="bar.tint" :style="{ width: bar.width }"></div>
             </div>
-            <template v-if="bar.key === 'growth'">
-              <i class="absolute top-1/2 left-0 h-3.5 w-px -translate-y-1/2 bg-base-content/30"></i>
-              <i class="absolute top-1/2 right-0 h-3.5 w-px -translate-y-1/2 bg-base-content/30"></i>
-            </template>
           </div>
         </div>
       </div>
@@ -571,12 +573,6 @@ const actions = computed(() => {
         >
           <span>{{ a.label }}</span>
           <small class="text-xs opacity-80">{{ a.sub }}</small>
-        </button>
-      </div>
-
-      <div class="flex justify-center gap-2">
-        <button type="button" class="btn btn-ghost max-lg:btn-lg" :disabled="busy" @click="openCollection">
-          图鉴
         </button>
       </div>
     </template>
