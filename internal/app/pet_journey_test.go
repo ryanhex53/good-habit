@@ -1,5 +1,5 @@
-// 宠物旅程应用层测试（任务 8）：全部走真实 app.New + 组提交 writer，
-// 验证四个最容易出错的性质——重启恢复、真实衰减生病、算子丢弃自洽、混合并发。
+// 宠物旅程应用层测试：全部走真实 app.New + 组提交 writer，
+// 验证四个最容易出错的性质——多宠重启恢复、真实衰减生病、算子丢弃自洽、混合并发。
 // 组提交每 15ms / 64 条一批：任何 openProbe / a.dbs 直读前必须先 a.writer.Flush() 关闭提交窗口。
 
 package app
@@ -21,7 +21,6 @@ type wantRow struct {
 }
 
 // petSeed 注册家长、建孩子、充值 fund 分、孩子登录，返回家长 cookie、孩子 cookie 与孩子 id。
-// 每测试库独立、限流器独立；auth 配额 10/分钟，这里只花 2 次（注册 + 孩子登录）。
 func petSeed(t *testing.T, h http.Handler, tag string, fund int64) (pc, cc *http.Cookie, childID int64) {
 	t.Helper()
 	rr := postJSON(h, "/api/auth/register", map[string]any{
@@ -54,23 +53,26 @@ func petSeed(t *testing.T, h http.Handler, tag string, fund int64) (pc, cc *http
 	return pc, cc, child.ID
 }
 
-// rewindAnchor 回拨内存锚点制造真实衰减（持孩子锁；只改内存、不入队落盘）：
+// rewindAnchor 回拨指定宠物的内存锚点制造真实衰减（持孩子锁；只改内存、不入队落盘）：
 // 锚点前移 60h、饱食/清洁锚点值归零 → Derive 立即推得 0，
 // 生病触发时刻 tZero + 宽限期（12h，tough 24h）也已走完 → 推导出真实生病。
-func rewindAnchor(t *testing.T, a *App, childID int64) {
+func rewindAnchor(t *testing.T, a *App, childID int64, petUUID string) {
 	t.Helper()
 	c := a.store.Child(childID)
 	c.Lock()
 	defer c.Unlock()
-	if c.Pet == nil {
-		t.Fatal("回拨锚点前应已有宠物")
+	for i := range c.Pets {
+		if c.Pets[i].UUID == petUUID {
+			c.Pets[i].AnchorAt -= 60 * 3600 * 1000
+			c.Pets[i].Satiety = 0
+			c.Pets[i].Cleanliness = 0
+			return
+		}
 	}
-	c.Pet.AnchorAt -= 60 * 3600 * 1000
-	c.Pet.Satiety = 0
-	c.Pet.Cleanliness = 0
+	t.Fatalf("回拨锚点前未找到宠物 %s", petUUID)
 }
 
-// petViewJSON 只取断言需要的宠物视图字段（§6.6 形状的子集）。
+// petViewJSON 只取断言需要的宠物视图字段。
 type petViewJSON struct {
 	UUID    string `json:"uuid"`
 	Name    string `json:"name"`
@@ -91,14 +93,14 @@ type petActJSON struct {
 	} `json:"entry"`
 }
 
-// petGetJSON GET /api/pet 响应：宠物可空 + 余额 + 定价。
+// petGetJSON GET /api/pet 响应：宠物列表 + 余额 + 定价。
 type petGetJSON struct {
-	Pet     *petViewJSON `json:"pet"`
-	Balance int64        `json:"balance"`
+	Pets    []petViewJSON `json:"pets"`
+	Balance int64         `json:"balance"`
 }
 
-// TestPetJourneyRestart 全链路旅程：领养 → 回拨锚点真实生病 → 投喂/治疗 →
-// 优雅停机 → 冻结库核对账单链与 pets 行 → 重启恢复（会话 + 宠物 + 余额）。
+// TestPetJourneyRestart 全链路多宠旅程：连续领养两只 → 仅回拨第一只锚点真实生病 → 投喂/治疗 →
+// 优雅停机 → 冻结库核对账单链与 pets 行 → 重启恢复（会话 + 两只宠物 + 余额）。
 func TestPetJourneyRestart(t *testing.T) {
 	cfg, dbPath := newCfg(t)
 	a, err := New(cfg)
@@ -108,23 +110,34 @@ func TestPetJourneyRestart(t *testing.T) {
 	h := a.Handler()
 	_, cc, kid := petSeed(t, h, "journeypet", 100)
 
-	// 领养小鸡「小白」（-30 → 70）
+	// 领养第一只小鸡「小白」（-30 → 70）
 	rr := postJSON(h, "/api/pet/adopt", map[string]any{"species": "chicken", "name": "小白"}, cc)
 	if rr.Code != 200 {
-		t.Fatalf("领养 = %d %s", rr.Code, rr.Body.String())
+		t.Fatalf("领养1 = %d %s", rr.Code, rr.Body.String())
 	}
-	var adopt petActJSON
-	json.Unmarshal(rr.Body.Bytes(), &adopt)
-	if adopt.Balance != 70 || adopt.Entry.Delta != -30 ||
-		adopt.Entry.BalanceAfter != 70 || adopt.Entry.Kind != "pet" {
-		t.Errorf("领养响应不符: balance %d entry %+v", adopt.Balance, adopt.Entry)
+	var adopt1 petActJSON
+	json.Unmarshal(rr.Body.Bytes(), &adopt1)
+	if adopt1.Balance != 70 || adopt1.Entry.Delta != -30 ||
+		adopt1.Entry.BalanceAfter != 70 || adopt1.Entry.Kind != "pet" {
+		t.Errorf("领养1响应不符: balance %d entry %+v", adopt1.Balance, adopt1.Entry)
 	}
-	if adopt.Pet.Name != "小白" || adopt.Pet.Sick || adopt.Pet.UUID == "" {
-		t.Errorf("领养视图不符: %+v", adopt.Pet)
+	if adopt1.Pet.Name != "小白" || adopt1.Pet.Sick || adopt1.Pet.UUID == "" {
+		t.Errorf("领养1视图不符: %+v", adopt1.Pet)
 	}
 
-	// 回拨锚点：饱食/清洁立刻触 0，宽限期也已走完 → 生病（任何性格都逃不掉）
-	rewindAnchor(t, a, kid)
+	// 紧接着领养第二只小猫「咪咪」（-30 → 40）
+	rr = postJSON(h, "/api/pet/adopt", map[string]any{"species": "cat", "name": "咪咪"}, cc)
+	if rr.Code != 200 {
+		t.Fatalf("领养2 = %d %s", rr.Code, rr.Body.String())
+	}
+	var adopt2 petActJSON
+	json.Unmarshal(rr.Body.Bytes(), &adopt2)
+	if adopt2.Balance != 40 || adopt2.Pet.Name != "咪咪" || adopt2.Pet.UUID == "" {
+		t.Errorf("领养2响应不符: %+v", adopt2)
+	}
+
+	// 仅回拨第一只锚点：第一只生病，第二只健康
+	rewindAnchor(t, a, kid, adopt1.Pet.UUID)
 
 	rr = getJSON(h, "/api/pet", cc)
 	if rr.Code != 200 {
@@ -132,35 +145,35 @@ func TestPetJourneyRestart(t *testing.T) {
 	}
 	var before petGetJSON
 	json.Unmarshal(rr.Body.Bytes(), &before)
-	if before.Pet == nil || !before.Pet.Sick {
-		t.Fatalf("回拨锚点后应已生病: %+v", before.Pet)
+	if len(before.Pets) != 2 || !before.Pets[0].Sick || before.Pets[1].Sick {
+		t.Fatalf("回拨锚点后状态不符: %+v", before.Pets)
 	}
-	if before.Balance != 70 {
-		t.Errorf("生病时余额 = %d, want 70", before.Balance)
+	if before.Balance != 40 {
+		t.Errorf("生病时余额 = %d, want 40", before.Balance)
 	}
 
-	// 投喂（-3 → 67）；性格随机饱食 40 或 60，容差 ≥38
-	rr = postJSON(h, "/api/pet/feed", map[string]any{}, cc)
+	// 对第一只投喂（-3 → 37）
+	rr = postJSON(h, "/api/pet/"+adopt1.Pet.UUID+"/feed", map[string]any{}, cc)
 	if rr.Code != 200 {
 		t.Fatalf("投喂 = %d %s", rr.Code, rr.Body.String())
 	}
 	var feed petActJSON
 	json.Unmarshal(rr.Body.Bytes(), &feed)
-	if feed.Balance != 67 || feed.Entry.Delta != -3 {
+	if feed.Balance != 37 || feed.Entry.Delta != -3 {
 		t.Errorf("投喂响应不符: balance %d delta %d", feed.Balance, feed.Entry.Delta)
 	}
 	if feed.Pet.Satiety < 38 {
 		t.Errorf("投喂后饱食 = %d, want ≥38", feed.Pet.Satiety)
 	}
 
-	// 治疗（-5 → 62）：解除生病
-	rr = postJSON(h, "/api/pet/treat", map[string]any{}, cc)
+	// 对第一只治疗（-5 → 32）：解除生病
+	rr = postJSON(h, "/api/pet/"+adopt1.Pet.UUID+"/treat", map[string]any{}, cc)
 	if rr.Code != 200 {
 		t.Fatalf("治疗 = %d %s", rr.Code, rr.Body.String())
 	}
 	var treat petActJSON
 	json.Unmarshal(rr.Body.Bytes(), &treat)
-	if treat.Balance != 62 || treat.Pet.Sick {
+	if treat.Balance != 32 || treat.Pet.Sick {
 		t.Errorf("治疗后不符: balance %d sick %v", treat.Balance, treat.Pet.Sick)
 	}
 
@@ -178,7 +191,7 @@ func TestPetJourneyRestart(t *testing.T) {
 	}
 	defer probe.Close()
 
-	// 1. 账单链按 id 序：充值 → 领养 → 投喂 → 治疗，逐行自洽
+	// 1. 账单链按 id 序：充值 → 领养1 → 领养2 → 投喂 → 治疗，逐行自洽
 	rows, err := probe.Read.Query(
 		"SELECT delta, balance_after, kind, pet_action FROM ledger WHERE child_id=? ORDER BY id", kid)
 	if err != nil {
@@ -187,8 +200,9 @@ func TestPetJourneyRestart(t *testing.T) {
 	want := []wantRow{
 		{100, 100, "adjust", ""},
 		{-30, 70, "pet", "adopt"},
-		{-3, 67, "pet", "feed"},
-		{-5, 62, "pet", "treat"},
+		{-30, 40, "pet", "adopt"},
+		{-3, 37, "pet", "feed"},
+		{-5, 32, "pet", "treat"},
 	}
 	prev := int64(0)
 	i := 0
@@ -215,24 +229,24 @@ func TestPetJourneyRestart(t *testing.T) {
 		t.Errorf("链行数 = %d, want %d", i, len(want))
 	}
 
-	// 2. SUM == users.balance == 62
+	// 2. SUM == users.balance == 32
 	var sum, dbBal int64
 	probe.Read.QueryRow("SELECT COALESCE(SUM(delta),0) FROM ledger WHERE child_id=?", kid).Scan(&sum)
 	probe.Read.QueryRow("SELECT balance FROM users WHERE id=?", kid).Scan(&dbBal)
-	if sum != 62 || dbBal != 62 {
-		t.Errorf("SUM/DB 余额 = %d/%d, want 62/62", sum, dbBal)
+	if sum != 32 || dbBal != 32 {
+		t.Errorf("SUM/DB 余额 = %d/%d, want 32/32", sum, dbBal)
 	}
 
-	// 3. pets：一行未归档、未生病、名字保留
+	// 3. pets：两行均保留、未生病
 	var nPets int64
-	probe.Read.QueryRow("SELECT COUNT(*) FROM pets WHERE child_id=? AND released_at IS NULL", kid).Scan(&nPets)
-	if nPets != 1 {
-		t.Errorf("未归档宠物行 = %d, want 1", nPets)
+	probe.Read.QueryRow("SELECT COUNT(*) FROM pets WHERE child_id=?", kid).Scan(&nPets)
+	if nPets != 2 {
+		t.Errorf("宠物行 = %d, want 2", nPets)
 	}
 	var name string
 	var sick int64
 	probe.Read.QueryRow(
-		"SELECT name, sick FROM pets WHERE child_id=? AND released_at IS NULL", kid).Scan(&name, &sick)
+		"SELECT name, sick FROM pets WHERE uuid=?", adopt1.Pet.UUID).Scan(&name, &sick)
 	if name != "小白" || sick != 0 {
 		t.Errorf("pets 行 = %q sick %d, want 小白/0", name, sick)
 	}
@@ -248,18 +262,21 @@ func TestPetJourneyRestart(t *testing.T) {
 		_ = a2.Shutdown(ctx)
 	}()
 
-	// 旧 cookie 仍有效（会话恢复），宠物原样回来：uuid 同、名字同、已治愈、饱食是投喂后的值
+	// 旧 cookie 仍有效（会话恢复），两只宠物原样回来
 	rr = getJSON(a2.Handler(), "/api/pet", cc)
 	if rr.Code != 200 {
 		t.Fatalf("重启后 GET pet = %d %s", rr.Code, rr.Body.String())
 	}
 	var after petGetJSON
 	json.Unmarshal(rr.Body.Bytes(), &after)
-	if after.Pet == nil {
-		t.Fatal("重启后宠物应恢复")
+	if len(after.Pets) != 2 {
+		t.Fatalf("重启后宠物数 = %d, want 2", len(after.Pets))
 	}
-	if after.Pet.UUID != adopt.Pet.UUID || after.Pet.Name != "小白" || after.Pet.Sick || after.Pet.Satiety < 38 {
-		t.Errorf("重启后宠物不符: %+v（领养 uuid %s）", after.Pet, adopt.Pet.UUID)
+	if after.Pets[0].UUID != adopt1.Pet.UUID || after.Pets[0].Name != "小白" || after.Pets[0].Sick || after.Pets[0].Satiety < 38 {
+		t.Errorf("重启后第一只宠物不符: %+v（领养 uuid %s）", after.Pets[0], adopt1.Pet.UUID)
+	}
+	if after.Pets[1].UUID != adopt2.Pet.UUID || after.Pets[1].Name != "咪咪" || after.Pets[1].Sick {
+		t.Errorf("重启后第二只宠物不符: %+v（领养 uuid %s）", after.Pets[1], adopt2.Pet.UUID)
 	}
 }
 
@@ -285,8 +302,7 @@ func TestPetOpsDroppedWhenAdoptMissing(t *testing.T) {
 		t.Fatalf("Flush: %v", err)
 	}
 
-	// 回拨锚点，让投喂能过「饱食 ≤ 60」门槛
-	rewindAnchor(t, a, kid)
+	rewindAnchor(t, a, kid, adopt.Pet.UUID)
 
 	// 模拟 writer 失败隔离已丢掉领养算子：直接删掉 pets 行
 	if err := a.dbs.WithTx(func(tx *sql.Tx) error {
@@ -307,7 +323,7 @@ func TestPetOpsDroppedWhenAdoptMissing(t *testing.T) {
 	}
 
 	// 内存仍认为有宠物 → API 200；落盘 UPDATE 影响 0 行 → 该算子被隔离丢弃
-	rr = postJSON(h, "/api/pet/feed", map[string]any{}, cc)
+	rr = postJSON(h, "/api/pet/"+adopt.Pet.UUID+"/feed", map[string]any{}, cc)
 	if rr.Code != 200 {
 		t.Fatalf("投喂 = %d %s", rr.Code, rr.Body.String())
 	}
@@ -320,14 +336,12 @@ func TestPetOpsDroppedWhenAdoptMissing(t *testing.T) {
 		t.Fatalf("Flush: %v", err)
 	}
 
-	// 内存余额领先 DB 3 分（已声明的 divergence，重启以账单为准）
 	if bal := a.store.Child(kid).Bal(); bal != 67 {
 		t.Errorf("内存余额 = %d, want 67（领先 DB 一个被丢弃的投喂）", bal)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	// Stop 会带回被隔离算子的 flushErr（本测试自己制造的落盘失败），只保证资源关净
 	_ = a.Shutdown(ctx)
 
 	probe, err := openProbe(dbPath)
@@ -336,7 +350,6 @@ func TestPetOpsDroppedWhenAdoptMissing(t *testing.T) {
 	}
 	defer probe.Close()
 
-	// 账单只有充值 + 领养两行，投喂行已被丢弃
 	rows, err := probe.Read.Query(
 		"SELECT delta, balance_after, kind, pet_action FROM ledger WHERE child_id=? ORDER BY id", kid)
 	if err != nil {
@@ -371,14 +384,12 @@ func TestPetOpsDroppedWhenAdoptMissing(t *testing.T) {
 		t.Errorf("链行数 = %d, want %d（不应有 feed 行）", i, len(want))
 	}
 
-	// users.balance 停在领养后 70
 	var dbBal int64
 	probe.Read.QueryRow("SELECT balance FROM users WHERE id=?", kid).Scan(&dbBal)
 	if dbBal != 70 {
 		t.Errorf("DB 余额 = %d, want 70", dbBal)
 	}
 
-	// pets 表应为空：被删的领养行没有因失败算子复活
 	var nPets int64
 	probe.Read.QueryRow("SELECT COUNT(*) FROM pets WHERE child_id=?", kid).Scan(&nPets)
 	if nPets != 0 {
@@ -397,7 +408,6 @@ func TestMixedConcurrency(t *testing.T) {
 	h := a.Handler()
 	pc, cc, kid := petSeed(t, h, "mixpet", 200)
 
-	// 一个 +5 积分项与一个奖品（抽奖池非空）
 	rr := postJSON(h, "/api/reward-items", map[string]any{"title": "早读10分钟", "points": 5}, pc)
 	if rr.Code != 200 {
 		t.Fatalf("建积分项 = %d %s", rr.Code, rr.Body.String())
@@ -416,10 +426,10 @@ func TestMixedConcurrency(t *testing.T) {
 	if rr.Code != 200 {
 		t.Fatalf("领养 = %d %s", rr.Code, rr.Body.String())
 	}
-	rewindAnchor(t, a, kid)
+	var adopt petActJSON
+	json.Unmarshal(rr.Body.Bytes(), &adopt)
+	rewindAnchor(t, a, kid, adopt.Pet.UUID)
 
-	// 30 goroutine × 1 请求（httptest handler 并发安全；三路都在孩子锁内串行入队）：
-	// 家长记分 +5 / 孩子单抽 -5 / 孩子投喂 -3（饱食涨过 60 后 409 already_full）
 	var (
 		mu  sync.Mutex
 		res []struct {
@@ -454,7 +464,7 @@ func TestMixedConcurrency(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			code := postJSON(h, "/api/pet/feed", map[string]any{}, cc).Code
+			code := postJSON(h, "/api/pet/"+adopt.Pet.UUID+"/feed", map[string]any{}, cc).Code
 			mu.Lock()
 			res = append(res, struct {
 				kind string
@@ -465,7 +475,6 @@ func TestMixedConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 
-	// 分类核对响应码：记分/单抽无拦截必成功；投喂 200 或 409（饱食过门槛）
 	if len(res) != 30 {
 		t.Fatalf("结果数 = %d, want 30", len(res))
 	}
@@ -505,7 +514,6 @@ func TestMixedConcurrency(t *testing.T) {
 	}
 	defer probe.Close()
 
-	// 1. 账单链按 id 序全程自洽（首行 prev=0，即 delta == balance_after）
 	rows, err := probe.Read.Query(
 		"SELECT delta, balance_after FROM ledger WHERE child_id=? ORDER BY id", kid)
 	if err != nil {
@@ -526,12 +534,10 @@ func TestMixedConcurrency(t *testing.T) {
 		i++
 	}
 	rows.Close()
-	// 充值 1 + 领养 1 + 记分 10 + 单抽 10 + 成功的投喂
 	if i != 22+nFeedOK {
 		t.Errorf("链行数 = %d, want %d", i, 22+nFeedOK)
 	}
 
-	// 2. SUM == users.balance == 内存余额 ≥ 0
 	var sum, dbBal int64
 	probe.Read.QueryRow("SELECT COALESCE(SUM(delta),0) FROM ledger WHERE child_id=?", kid).Scan(&sum)
 	probe.Read.QueryRow("SELECT balance FROM users WHERE id=?", kid).Scan(&dbBal)
@@ -539,7 +545,6 @@ func TestMixedConcurrency(t *testing.T) {
 		t.Errorf("SUM/DB/内存 = %d/%d/%d, want 三者相等且 ≥ 0", sum, dbBal, memBal)
 	}
 
-	// 3. 账单行分类计数：10 记分 / 10 单抽 / 1 充值 / 1 领养 / nFeedOK 投喂（409 不落任何行）
 	krows, err := probe.Read.Query(
 		"SELECT kind, pet_action, COUNT(*) FROM ledger WHERE child_id=? GROUP BY kind, pet_action", kid)
 	if err != nil {
@@ -572,15 +577,14 @@ func TestMixedConcurrency(t *testing.T) {
 		t.Errorf("账单分类数 = %d, want %d（多出 %v）", len(counts), len(wantCounts), counts)
 	}
 
-	// 4. pets：一行未归档，satiety ≤ 100、growth ≤ 180、anchor_at ≥ adopted_at
 	var nPets int64
-	probe.Read.QueryRow("SELECT COUNT(*) FROM pets WHERE child_id=? AND released_at IS NULL", kid).Scan(&nPets)
+	probe.Read.QueryRow("SELECT COUNT(*) FROM pets WHERE child_id=?", kid).Scan(&nPets)
 	if nPets != 1 {
-		t.Errorf("未归档宠物行 = %d, want 1", nPets)
+		t.Errorf("宠物行 = %d, want 1", nPets)
 	}
 	var sat, growth, anchorAt, adoptedAt int64
 	probe.Read.QueryRow(
-		"SELECT satiety, growth, anchor_at, adopted_at FROM pets WHERE child_id=? AND released_at IS NULL", kid).
+		"SELECT satiety, growth, anchor_at, adopted_at FROM pets WHERE child_id=?", kid).
 		Scan(&sat, &growth, &anchorAt, &adoptedAt)
 	if sat > 100 || growth > 180 || anchorAt < adoptedAt {
 		t.Errorf("pets 行边界不符: satiety %d growth %d anchor %d adopted %d", sat, growth, anchorAt, adoptedAt)

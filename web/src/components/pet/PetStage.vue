@@ -98,6 +98,7 @@ function flushQueuedCoverReact(): void {
 
 let rive: Rive | null = null
 let vmi: ViewModelInstance | null = null
+let mountedSpecies: PetSpeciesKey | null = null
 let disposed = false
 let generation = 0 // 换物种重建实例时，让旧实例迟到的回调失效
 let loadTimer: ReturnType<typeof setTimeout> | undefined
@@ -120,8 +121,10 @@ function onMotionChange(e: MediaQueryListEvent): void {
 }
 
 // push：把当前全部外观写进 ViewModel（幂等，只写有变化的）
+// 跨物种切换时，watch([breed,...]) 先于 flush:'post' 的 species watch 触发：
+// 若当前已挂载实例仍属于旧物种则跳过，等新物种实例 onLoad 再写入，避免枚举不匹配警告。
 function push(): void {
-  if (!vmi) return
+  if (!vmi || mountedSpecies !== props.species) return
   applyPetLook(vmi, props.species, {
     stage: props.stage,
     mood: actHeld ? actMood : mood.value,
@@ -157,6 +160,7 @@ function teardown(): void {
   rive?.cleanup()
   rive = null
   vmi = null
+  mountedSpecies = null
 }
 
 function fail(): void {
@@ -169,8 +173,9 @@ function fail(): void {
 
 async function mount(): Promise<void> {
   const gen = ++generation
+  const targetSpecies = props.species
   resetCover()
-  const loaded = await Promise.all([loadRive(), petRiveBuffer(props.species)]).catch((e: unknown) => {
+  const loaded = await Promise.all([loadRive(), petRiveBuffer(targetSpecies)]).catch((e: unknown) => {
     console.warn('[pet-rive]', e)
     return null
   })
@@ -204,6 +209,7 @@ async function mount(): Promise<void> {
           fail()
           return
         }
+        mountedSpecies = targetSpecies
         fitSurface()
         push()
         scheduleCoverFade() // 实例加载成功：开屏倒计时开始，2800ms 后淡出封面
@@ -252,6 +258,13 @@ function fireAct(): void {
   }, ACT_HOLD_MS)
 }
 
+// 切换宠物时立即解除上一只宠物的 act 心境锁定，避免同物种切换时短暂沿用旧心境
+function resetAct(): void {
+  clearTimeout(actTimer)
+  actHeld = false
+  push()
+}
+
 // 轻拍反应。指针点击已由素材内的监听器触发，这里只给键盘 / 读屏的激活用（见文件头）
 function fireReact(): void {
   vmi?.trigger('react')?.trigger()
@@ -266,7 +279,7 @@ function handleTapWhileCovered(): void {
   coverReactQueued = true
 }
 
-defineExpose({ fireAct, fireReact, handleTapWhileCovered })
+defineExpose({ fireAct, resetAct, fireReact, handleTapWhileCovered })
 
 onMounted(() => {
   motionQuery.addEventListener('change', onMotionChange)

@@ -1,6 +1,6 @@
 package pets
 
-// State 宠物锚点状态：DB pets 行与内存 ChildAcct.Pet 共用的形状。
+// State 宠物锚点状态：DB pets 行与内存 ChildAcct.Pets 共用的形状。
 // 只存锚点（growth/satiety/cleanliness/sick/anchor_at），任意时刻状态由 Derive 惰性推导（设计文档 §6.1）。
 type State struct {
 	UUID, Species, Breed, Variant, Personality, Name string

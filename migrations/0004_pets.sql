@@ -1,4 +1,4 @@
--- 0004_pets.sql：宠物养成 schema（设计文档 2026-11-29-pet-design.md §6.4 / §7）：families 加四项宠物价格、建 pets 表 + 部分唯一索引兜底「一次一只」。
+-- 0004_pets.sql：宠物养成 schema（支持同时领养多只宠物）：families 加四项宠物价格、建 pets 表。
 -- SQLite 不能改 CHECK：ledger 整表重建，kind 加 'pet'、新增 pet_action 列，其余列（含 0003 的 user_agent）与两个索引原样；INSERT ... SELECT 用显式列清单防错位。
 
 ALTER TABLE families ADD COLUMN pet_adopt_cost INTEGER NOT NULL DEFAULT 30;
@@ -22,10 +22,8 @@ CREATE TABLE pets (
   sick INTEGER NOT NULL DEFAULT 0,         -- 锚点时刻已物化的生病态
   anchor_at INTEGER NOT NULL,              -- 上述数值的锚点（Unix 毫秒）
   adopted_at INTEGER NOT NULL,
-  released_at INTEGER,                     -- 非 NULL = 已送去宠物乐园
   created_at INTEGER NOT NULL
 );
-CREATE UNIQUE INDEX idx_pets_current ON pets(child_id) WHERE released_at IS NULL;
 CREATE INDEX idx_pets_child ON pets(child_id, id);
 
 CREATE TABLE ledger_new (

@@ -73,24 +73,28 @@ onMounted(async () => {
               <span class="text-display">{{ c.balance }}</span>
               <span class="text-sm text-base-content/55">分</span>
             </p>
-            <!-- 宠物行：有 → 形象 + 名字 · 阶段（生病加胶囊）；没有 → 还没领养宠物 -->
-            <p class="mt-2 flex items-center gap-2 text-sm text-base-content/70">
-              <template v-if="c.pet">
+            <!-- 宠物区：有 → 逐只展示形象 + 名字 · 阶段（生病加红点）；没有 → 还没领养宠物 -->
+            <div v-if="c.pets.length > 0" class="mt-2 flex flex-wrap items-center gap-2 text-sm text-base-content/70">
+              <span
+                v-for="p in c.pets"
+                :key="p.uuid"
+                class="inline-flex max-w-full items-center gap-1.5 rounded-full bg-base-200/70 py-0.5 pr-2.5 pl-1"
+              >
                 <PetThumb
-                  :species="c.pet.species"
-                  :breed="c.pet.breed"
-                  :variant="c.pet.variant"
-                  :stage="c.pet.stage"
-                  :size="32"
+                  :species="p.species"
+                  :breed="p.breed"
+                  :variant="p.variant"
+                  :stage="p.stage"
+                  :size="28"
                   backdrop
                 />
-                <span class="min-w-0 truncate">{{ c.pet.name }} · {{ c.pet.stageName }}</span>
-                <span v-if="c.pet.sick" class="status-chip">
+                <span class="min-w-0 truncate">{{ p.name }} · {{ p.stageName }}</span>
+                <span v-if="p.sick" class="status-chip">
                   <span class="size-1.5 rounded-full bg-error"></span>生病了
                 </span>
-              </template>
-              <template v-else>还没领养宠物</template>
-            </p>
+              </span>
+            </div>
+            <p v-else class="mt-2 text-sm text-base-content/70">还没领养宠物</p>
             <div class="mt-4">
               <RouterLink
                 :to="`/parent/earn?child=${c.id}`"

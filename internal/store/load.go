@@ -14,7 +14,7 @@ import (
 //  1. active 孩子余额：users.balance 与账单 SUM 对账，不一致以账单为准（WithTx 修复 + 警告日志）；
 //  2. 未过期会话（联 users 过滤已停用账号）；
 //  3. 逐家庭配置快照（active 积分项/奖品按 sort + 定价）；
-//  4. 全部未归档宠物挂到孩子账户（ChildAcct.Pet）。
+//  4. 全部宠物挂到孩子账户（ChildAcct.Pets）。
 func (s *Store) LoadAll(dbs *db.DBs) error {
 	if err := s.loadChildren(dbs); err != nil {
 		return err
@@ -153,66 +153,69 @@ func (s *Store) loadChildren(dbs *db.DBs) error {
 	return nil
 }
 
-// loadPets 启动时把全部未归档宠物挂到已存在的孩子账户（规则保证每孩子至多一只）。
+// loadPets 启动时把全部宠物挂到已存在的孩子账户（按领养序）。
 func (s *Store) loadPets(dbs *db.DBs) error {
 	rows, err := dbs.Read.Query(
-		"SELECT uuid, child_id, species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at FROM pets WHERE released_at IS NULL ORDER BY id")
+		"SELECT uuid, child_id, species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at FROM pets ORDER BY id")
 	if err != nil {
-		return fmt.Errorf("查未归档宠物: %w", err)
+		return fmt.Errorf("查宠物: %w", err)
 	}
-	type rowT struct {
-		st      pets.State
-		childID int64
-	}
-	var rowsData []rowT
+	grouped := map[int64][]pets.State{}
 	for rows.Next() {
-		var r rowT
-		var sick int64
-		if err := rows.Scan(&r.st.UUID, &r.childID, &r.st.Species, &r.st.Breed, &r.st.Variant, &r.st.Personality, &r.st.Name,
-			&r.st.Growth, &r.st.Satiety, &r.st.Cleanliness, &sick, &r.st.AnchorAt, &r.st.AdoptedAt); err != nil {
+		var st pets.State
+		var childID, sick int64
+		if err := rows.Scan(&st.UUID, &childID, &st.Species, &st.Breed, &st.Variant, &st.Personality, &st.Name,
+			&st.Growth, &st.Satiety, &st.Cleanliness, &sick, &st.AnchorAt, &st.AdoptedAt); err != nil {
 			rows.Close()
 			return fmt.Errorf("scan 宠物: %w", err)
 		}
-		r.st.Sick = sick == 1
-		rowsData = append(rowsData, r)
+		st.Sick = sick == 1
+		grouped[childID] = append(grouped[childID], st)
 	}
 	rows.Close()
-	for i := range rowsData {
-		v, ok := s.children.Load(rowsData[i].childID)
-		if !ok {
-			continue // 账户尚未懒创建（如已停用孩子），跳过
-		}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("遍历宠物: %w", err)
+	}
+	s.children.Range(func(k, v any) bool {
+		cid := k.(int64)
 		c := v.(*ChildAcct)
 		c.mu.Lock()
-		c.Pet = &rowsData[i].st
+		c.Pets = grouped[cid]
 		c.mu.Unlock()
-	}
+		return true
+	})
 	return nil
 }
 
-// LoadPet 从 DB 重建单个孩子的当前宠物：有未归档行则挂载，无则置 nil。
-// 恢复启用 / 领养 / 送去乐园后调用；自己加孩子锁，不得在持锁状态下调用。
-func (s *Store) LoadPet(dbs *db.DBs, childID int64) error {
-	var st pets.State
-	var sick int64
-	err := dbs.Read.QueryRow(
-		"SELECT uuid, species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at FROM pets WHERE child_id=? AND released_at IS NULL",
+// LoadPets 从 DB 重建单个孩子的全部宠物列表（按领养序）。
+// 恢复启用后调用；自己加孩子锁，不得在持锁状态下调用。
+func (s *Store) LoadPets(dbs *db.DBs, childID int64) error {
+	rows, err := dbs.Read.Query(
+		"SELECT uuid, species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at FROM pets WHERE child_id=? ORDER BY id",
 		childID,
-	).Scan(&st.UUID, &st.Species, &st.Breed, &st.Variant, &st.Personality, &st.Name,
-		&st.Growth, &st.Satiety, &st.Cleanliness, &sick, &st.AnchorAt, &st.AdoptedAt)
-	if err != nil && err != sql.ErrNoRows {
-		return fmt.Errorf("查孩子 %d 当前宠物: %w", childID, err)
+	)
+	if err != nil {
+		return fmt.Errorf("查孩子 %d 宠物: %w", childID, err)
 	}
-	if err == nil {
+	var list []pets.State
+	for rows.Next() {
+		var st pets.State
+		var sick int64
+		if err := rows.Scan(&st.UUID, &st.Species, &st.Breed, &st.Variant, &st.Personality, &st.Name,
+			&st.Growth, &st.Satiety, &st.Cleanliness, &sick, &st.AnchorAt, &st.AdoptedAt); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan 孩子 %d 宠物: %w", childID, err)
+		}
 		st.Sick = sick == 1
+		list = append(list, st)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("遍历孩子 %d 宠物: %w", childID, err)
 	}
 	c := s.Child(childID)
 	c.mu.Lock()
-	if err == nil {
-		c.Pet = &st
-	} else {
-		c.Pet = nil // 无未归档行 = 无宠物
-	}
+	c.Pets = list
 	c.mu.Unlock()
 	return nil
 }

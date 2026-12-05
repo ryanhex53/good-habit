@@ -250,8 +250,8 @@ func (s *server) hydrateChild(childID int64) {
 	}
 	c.Unlock()
 
-	// 水化当前宠物：LoadPet 自己加孩子锁，必须在解锁后调用；失败只记日志，不阻塞恢复启用。
-	if err := s.deps.Store.LoadPet(s.deps.DBs, childID); err != nil {
+	// 水化全部宠物：LoadPets 自己加孩子锁，必须在解锁后调用；失败只记日志，不阻塞恢复启用。
+	if err := s.deps.Store.LoadPets(s.deps.DBs, childID); err != nil {
 		slog.Error("水化宠物状态失败", "err", err, "child_id", childID)
 	}
 }

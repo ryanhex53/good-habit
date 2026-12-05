@@ -99,9 +99,10 @@ func (s *server) handleWheel(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// overviewPet 是家长总览里每个孩子的宠物摘要（设计文档 §6.5）：
-// 只含家长卡要展示的字段，数值取 Derive 推导值；无宠物时该字段为 null。
+// overviewPet 是家长总览里每个孩子的一只宠物摘要：
+// 只含家长卡要展示的字段，数值取 Derive 推导值。
 type overviewPet struct {
+	UUID            string `json:"uuid"`
 	Name            string `json:"name"`
 	Species         string `json:"species"`
 	SpeciesName     string `json:"speciesName"`
@@ -126,12 +127,12 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	type ovChild struct {
-		ID          int64        `json:"id"`
-		DisplayName string       `json:"displayName"`
-		Balance     int64        `json:"balance"`
-		Unfulfilled int64        `json:"unfulfilled"`
-		HasPending  bool         `json:"hasPending"`
-		Pet         *overviewPet `json:"pet"` // nil = 还没领养宠物
+		ID          int64         `json:"id"`
+		DisplayName string        `json:"displayName"`
+		Balance     int64         `json:"balance"`
+		Unfulfilled int64         `json:"unfulfilled"`
+		HasPending  bool          `json:"hasPending"`
+		Pets        []overviewPet `json:"pets"` // 空切片 = 还没领养宠物
 	}
 	children := []ovChild{}
 	now := time.Now().UnixMilli()
@@ -142,18 +143,19 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 			writeInternal(w, r, err, "读孩子失败")
 			return
 		}
+		c.Pets = []overviewPet{}
 		acct := s.deps.Store.Child(c.ID)
 		bal, pending, unful := acct.Stats()
 		c.Balance, c.Unfulfilled, c.HasPending = bal, unful, pending != ""
 		// 宠物摘要：child.mu 内直读内存态 + 惰性推导（与 GET /api/pet 同语义，不落库）
 		acct.Lock()
-		if acct.Pet != nil {
-			st := *acct.Pet
+		for _, st := range acct.Pets {
 			d := pets.Derive(st, now)
 			sp, _ := pets.SpeciesByKey(st.Species)
 			va, _ := pets.VariantByKey(st.Species, st.Breed, st.Variant)
 			pa, _ := pets.PersonalityByKey(st.Personality)
-			c.Pet = &overviewPet{
+			c.Pets = append(c.Pets, overviewPet{
+				UUID:            st.UUID,
 				Name:            st.Name,
 				Species:         st.Species,
 				SpeciesName:     sp.Name,
@@ -165,7 +167,7 @@ func (s *server) handleOverview(w http.ResponseWriter, r *http.Request) {
 				Stage:           d.Stage,
 				StageName:       pets.StageName(d.Stage),
 				Sick:            d.Sick,
-			}
+			})
 		}
 		acct.Unlock()
 		children = append(children, c)

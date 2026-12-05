@@ -67,8 +67,8 @@ type ChildAcct struct {
 	Balance         int64       // 内存权威余额，可能领先 DB 一个提交窗口
 	PendingUUID     string      // 双抽待选局（至多一局；空 = 无）
 	PendingDeadline int64       // 48h 超时（Unix 毫秒）
-	Unfulfilled     int64       // 已中奖待发放数（家长总览用）
-	Pet             *pets.State // 当前宠物（至多一只）；nil = 无宠物；在 mu 内读写
+	Unfulfilled     int64        // 已中奖待发放数（家长总览用）
+	Pets            []pets.State // 孩子的全部宠物（按领养顺序）；在 mu 内读写
 }
 
 // Lock 拿到孩子互斥锁；热路径写余额/待选态的唯一入口。

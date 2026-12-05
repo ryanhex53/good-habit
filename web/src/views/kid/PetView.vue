@@ -1,11 +1,12 @@
 <script setup lang="ts">
-// 孩子端宠物页：无宠物 → 四张物种卡领养；有宠物 → 舞台 + 名字/性格 + 三条进度条 + 投喂 / 洗澡 / 治疗 + 图鉴 / 送去乐园。
+// 孩子端宠物页（支持同时领养多只宠物）：
+// - 无宠物或点击「+ 领养」进入领养模式 → 四张物种卡领养。
+// - 有宠物 → 顶部多宠切换栏（每只带缩略图与状态点 + 「+ 领养」）+ 当前宠物舞台 + 名字/性格 + 三条进度条 + 投喂 / 洗澡 / 治疗 + 图鉴。
 // - 阈值不在前端推导：hunger / dirt / mood / sick 由服务端给出，进度条只按 hunger / dirt 分级换色；
 //   动作前置条件（饱食 ≤ 60 才能投喂等）与服务端 actDefs 一致，只用来提前禁用按钮。
 // - 台词函数 moodLine / tapLine 每次调用都重新随机：只在状态变化 / 点击时调一次并记进 ref，不直接绑模板。
-// - 领养：POST 成功 → 开箱揭晓弹窗（PetRevealDialog）→ 弹窗关闭时才 applyAdopted 落地（宠物、余额、−N 浮标一起出现）。
-// - 舞台是 Rive 实时动画（PetStage）：点击反应由素材自带的监听器触发，主机不再 fire；投喂 / 洗澡 / 治疗成功
-//   要先 fireAct() 再落地新状态（素材按触发瞬间的心境选动画）；夜间传 sleep=true（窗口见 sleepWindow）。
+// - 领养：POST 成功 → 开箱揭晓弹窗（PetRevealDialog）→ 弹窗关闭时才 applyAdopted 落地并自动切到新宠物。
+// - 舞台是 Rive 实时动画（PetStage）：同物种切换仅更新外观不重播开屏封面，切宠前调 resetAct() 解除心境锁定。
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { api, errMsg } from '../../api'
 import TickNumber from '../../components/TickNumber.vue'
@@ -20,9 +21,9 @@ import type {
   PetActionResp,
   PetCollection,
   PetInfo,
-  PetReleaseResp,
   PetRenameResp,
   PetSpeciesKey,
+  PetView,
 } from '../../types'
 
 type PetAction = 'feed' | 'bath' | 'treat'
@@ -32,7 +33,14 @@ const toast = useToast()
 
 // info 为 null = 还没拿到 /api/pet：整页不渲染，避免先闪一下 0 分
 const info = ref<PetInfo | null>(null)
-const pet = computed(() => info.value?.pet ?? null)
+const pets = computed(() => info.value?.pets ?? [])
+const activeUuid = ref('')
+const adopting = ref(false) // 有宠物时点「+ 领养」切入内联领养面板（避免弹窗套取名弹窗）
+const pet = computed<PetView | null>(() => {
+  const list = pets.value
+  if (list.length === 0) return null
+  return list.find((p) => p.uuid === activeUuid.value) ?? list[0]
+})
 const busy = ref(false) // 有写请求在途：禁掉会扣分 / 改状态的按钮，防连点
 
 // 领养卡的代表形象（幼崽、普通毛色）：鸡 / 鸭 yellow、猫 orange、狗 shiba
@@ -70,14 +78,12 @@ function demoWindow(): string | null {
 function sleepWindow(): [number, number] {
   const demo = demoWindow()
   const parsed = demo === null ? null : parseWindow(demo)
-  // SLEEP_WINDOW 是合法字面量，parseWindow 不会对它返回 null
   return parsed ?? parseWindow(SLEEP_WINDOW)!
 }
 
 function isSleeping(now: Date = new Date()): boolean {
   const [start, end] = sleepWindow()
   const t = now.getHours() * 60 + now.getMinutes()
-  // 起 ≤ 止：普通区间（含起不含止）；起 > 止：跨午夜
   return start <= end ? t >= start && t < end : t >= start || t < end
 }
 
@@ -100,7 +106,7 @@ function showFloat(cost: number) {
   }, 750)
 }
 
-// ---- 舞台实例：投喂 / 洗澡 / 治疗成功后先 fireAct()，键盘激活时补 fireReact() ----
+// ---- 舞台实例：投喂 / 洗澡 / 治疗成功后先 fireAct()，切换宠物时 resetAct()，键盘激活补 fireReact() ----
 const stage = ref<InstanceType<typeof PetStage> | null>(null)
 
 // ---- 气泡台词：点击回应优先，否则显示状态台词 ----
@@ -108,23 +114,55 @@ const tapText = ref('')
 let tapTimer: ReturnType<typeof setTimeout> | undefined
 const moodText = ref('')
 
-// 状态台词只在 mood / hunger / dirt / sick / personality / species 变化时重抽一次
+// 状态台词只在切换宠物或 mood / hunger / dirt / sick / personality / species 变化时重抽一次
 const moodKey = computed(() => {
   const p = pet.value
-  return p ? `${p.species}|${p.personality}|${p.mood}|${p.hunger}|${p.dirt}|${p.sick}` : ''
+  return p ? `${p.uuid}|${p.species}|${p.personality}|${p.mood}|${p.hunger}|${p.dirt}|${p.sick}` : ''
 })
 watch(
   moodKey,
   () => {
     moodText.value = pet.value ? moodLine(pet.value) : ''
-    tapText.value = '' // 状态变了，点击回应让位给状态台词
+    tapText.value = '' // 切宠物或状态变了，点击回应让位给状态台词
   },
   { immediate: true },
 )
 
+// 首次进页若未指定 activeUuid：优先选中最需要照顾的那只（病 > 饿 > 脏 > 第一只）
+function pickDefaultUuid(list: PetView[]): string {
+  if (list.length === 0) return ''
+  const urgent =
+    list.find((p) => p.sick) ??
+    list.find((p) => p.hunger >= 1) ??
+    list.find((p) => p.dirt >= 1) ??
+    list[0]
+  return urgent.uuid
+}
+
 // ---- 数据 ----
 async function load() {
-  info.value = await api<PetInfo>('GET', '/api/pet')
+  const res = await api<PetInfo>('GET', '/api/pet')
+  info.value = res
+  if (res.pets.length === 0) {
+    activeUuid.value = ''
+    adopting.value = false
+  } else if (!res.pets.some((p) => p.uuid === activeUuid.value)) {
+    activeUuid.value = pickDefaultUuid(res.pets)
+  }
+}
+
+function selectPet(uuid: string) {
+  if (uuid === activeUuid.value && !adopting.value) return
+  activeUuid.value = uuid
+  adopting.value = false
+  tapText.value = ''
+  stage.value?.resetAct()
+}
+
+function petDotClass(p: PetView): string {
+  if (p.sick) return 'bg-error'
+  if (p.hunger >= 1 || p.dirt >= 1) return 'bg-warning'
+  return ''
 }
 
 // 四张卡同一个价：余额够不够领养（不够的卡片置灰、文案「积分不够」）
@@ -154,7 +192,7 @@ async function adopt(species: PetSpeciesKey) {
   }
 }
 
-// 弹窗关闭（按钮 / Esc / 遮罩都走这里）：落地领养结果——宠物不会因为弹窗怎么关而丢
+// 弹窗关闭（按钮 / Esc / 遮罩都走这里）：落地领养结果并切到新宠物
 function finishAdopt() {
   if (!reveal.value) return
   applyAdopted(reveal.value)
@@ -163,9 +201,17 @@ function finishAdopt() {
 
 function applyAdopted(resp: PetActionResp) {
   if (!info.value) return
-  info.value.pet = resp.pet
+  info.value.pets = [...info.value.pets, resp.pet]
   info.value.balance = resp.balance
+  activeUuid.value = resp.pet.uuid
+  adopting.value = false
+  collection.value = null // 图鉴多了一只新宠物：下次打开重拉
   showFloat(Math.abs(resp.entry.delta))
+}
+
+function replacePet(updated: PetView) {
+  if (!info.value) return
+  info.value.pets = info.value.pets.map((p) => (p.uuid === updated.uuid ? updated : p))
 }
 
 async function act(action: PetAction) {
@@ -174,16 +220,17 @@ async function act(action: PetAction) {
   busy.value = true
   const prevStage = cur.stage
   try {
-    const resp = await api<PetActionResp>('POST', '/api/pet/' + action)
+    const resp = await api<PetActionResp>('POST', `/api/pet/${cur.uuid}/${action}`)
     if (!info.value) return
     // 素材按触发瞬间的心境选动画（饿→吃 / 脏→洗 / 病→治疗）：先把 act 发出去，再落地新状态；
     // PetStage 会把心境保持到动画播完。错误路径不触发。
     stage.value?.fireAct()
-    info.value.pet = resp.pet
+    replacePet(resp.pet)
     info.value.balance = resp.balance
     showFloat(Math.abs(resp.entry.delta))
     // 成长里程碑：这次照料让阶段提升
     if (resp.pet.stage > prevStage) {
+      collection.value = null // 图鉴的最高阶段可能更新
       toast.show(`🎉 ${resp.pet.name} 长成${resp.pet.stageName}啦！`)
     }
   } catch (e) {
@@ -206,33 +253,8 @@ async function rename() {
   if (name === null || name === cur.name) return
   busy.value = true
   try {
-    const resp = await api<PetRenameResp>('PATCH', '/api/pet', { name })
-    if (info.value) info.value.pet = resp.pet
-  } catch (e) {
-    toast.show(errMsg(e))
-    load().catch(() => undefined) // 陈旧标签页（别处已送走）→ 重取，别留着旧名字
-  } finally {
-    busy.value = false
-  }
-}
-
-async function release() {
-  const cur = pet.value
-  if (busy.value || !cur) return
-  const ok = await dialogs.confirm({
-    title: '送去宠物乐园',
-    message: `把${cur.name}送去宠物乐园？它会留在图鉴里，之后就能领养新的小伙伴了。`,
-    confirmText: '送它去',
-    cancelText: '再想想',
-  })
-  if (!ok) return
-  busy.value = true
-  try {
-    const r = await api<PetReleaseResp>('POST', '/api/pet/release')
-    if (!info.value) return
-    info.value.pet = null
-    info.value.balance = r.balance
-    collection.value = null // 图鉴会变（纪念册多一条、那一格的阶段定格）：下次打开重拉
+    const resp = await api<PetRenameResp>('PATCH', `/api/pet/${cur.uuid}`, { name })
+    replacePet(resp.pet)
   } catch (e) {
     toast.show(errMsg(e))
     load().catch(() => undefined)
@@ -241,7 +263,7 @@ async function release() {
   }
 }
 
-// ---- 图鉴 + 纪念册：首次打开才拉 /api/pet/collection，之后复用；送走一只后置空（见 release）----
+// ---- 图鉴：首次打开才拉 /api/pet/collection，领养或升阶段后置空重拉 ----
 const collection = ref<PetCollection | null>(null)
 const showCollection = ref(false)
 
@@ -262,12 +284,10 @@ async function openCollection() {
 }
 
 // 点一下宠物：随机回应；回应停留几秒后气泡回到状态台词。
-// 跳动由素材内的 click 监听器触发（运行时把指针事件转发到画布）；键盘 / 读屏合成的 click（detail === 0）
-// 不经过画布，补一次 fireReact()，否则 Enter 摸它只有台词没有反应。
 function onTap(e: MouseEvent) {
   const cur = pet.value
   if (!cur) return
-  stage.value?.handleTapWhileCovered() // 开屏封面窗口内的点击：排队到封面撤掉后补播（见 PetStage）
+  stage.value?.handleTapWhileCovered()
   if (e.detail === 0) stage.value?.fireReact()
   tapText.value = tapLine(cur)
   if (tapTimer !== undefined) clearTimeout(tapTimer)
@@ -304,7 +324,7 @@ onUnmounted(() => {
 })
 
 // ---- 进度条 ----
-const STAT_MAX = 100 // 饱食 / 清洁的刻度上限（投喂、洗澡都回到 100）
+const STAT_MAX = 100
 
 function pct(v: number, max: number): string {
   return Math.min(100, Math.max(0, (v / max) * 100)) + '%'
@@ -363,13 +383,19 @@ const actions = computed(() => {
       <span class="text-sm text-base-content/55">分</span>
     </p>
 
-    <!-- ===== 无宠物：领养 ===== -->
-    <template v-if="info && !pet">
-      <!-- 头部右侧留一个图鉴入口：送走一只后不必先再领一只才能翻图鉴 / 纪念册。
-           按钮绝对定位、用负外边距垂直居中（btn-sm 32px，手机放大到 44px）——不用 -translate-y-1/2：
-           daisyUI 的 .btn:active 会改写 translate，按下瞬间会跳位 -->
+    <!-- ===== 领养视图（无宠物，或点击「+ 领养」进入） ===== -->
+    <template v-if="info && (pets.length === 0 || adopting)">
       <div class="relative text-center">
-        <h2 class="text-title">领养一只宠物</h2>
+        <button
+          v-if="pets.length > 0"
+          type="button"
+          class="btn btn-ghost btn-sm absolute top-1/2 left-0 -mt-4 max-lg:min-h-11 max-lg:-mt-[22px]"
+          :disabled="busy"
+          @click="adopting = false"
+        >
+          ← 返回
+        </button>
+        <h2 class="text-title">{{ pets.length > 0 ? '领养新宠物' : '领养一只宠物' }}</h2>
         <p class="text-sm text-base-content/60">选一种小动物，毛色和性格开箱才知道</p>
         <button
           type="button"
@@ -396,7 +422,6 @@ const actions = computed(() => {
           >
             随机品种
           </span>
-          <!-- 卡片文字已有物种名，形象不重复报读 -->
           <PetThumb :species="sp.key" :breed="sp.breed" variant="common" :stage="0" :size="96" backdrop />
           <span class="text-base font-semibold">{{ SPECIES_LABEL[sp.key] }}</span>
           <span class="text-sm" :class="canAdopt ? 'text-brand-ink' : 'text-error'">
@@ -409,6 +434,50 @@ const actions = computed(() => {
 
     <!-- ===== 有宠物 ===== -->
     <template v-else-if="info && pet">
+      <!-- 多宠切换栏：每只宠物一枚胶囊 + 「+ 领养」按钮（px-0.5 py-1 避免 ring-1 在横滚容器边缘被裁切） -->
+      <nav
+        class="flex items-center gap-2 overflow-x-auto px-0.5 py-1"
+        aria-label="我的宠物"
+      >
+        <button
+          v-for="p in pets"
+          :key="p.uuid"
+          type="button"
+          class="relative flex min-h-11 shrink-0 cursor-pointer items-center gap-1.5 rounded-full border py-1 pr-3 pl-1.5 transition-colors"
+          :class="
+            p.uuid === pet.uuid
+              ? 'border-primary bg-primary/10 text-base-content ring-1 ring-primary'
+              : 'border-base-300 bg-base-100 text-base-content/80 hover:bg-base-200/70'
+          "
+          :aria-pressed="p.uuid === pet.uuid"
+          @click="selectPet(p.uuid)"
+        >
+          <PetThumb
+            :species="p.species"
+            :breed="p.breed"
+            :variant="p.variant"
+            :stage="p.stage"
+            :size="32"
+            backdrop
+          />
+          <span class="max-w-20 truncate text-sm font-medium">{{ p.name }}</span>
+          <span
+            v-if="petDotClass(p)"
+            class="size-2 shrink-0 rounded-full"
+            :class="petDotClass(p)"
+            :aria-label="p.sick ? '生病了' : '需要照顾'"
+          ></span>
+        </button>
+        <button
+          type="button"
+          class="btn btn-outline btn-primary btn-sm min-h-11 shrink-0 rounded-full px-3.5"
+          :disabled="busy"
+          @click="adopting = true"
+        >
+          + 领养
+        </button>
+      </nav>
+
       <!-- 舞台：暖色渐变纸面 + 草地弧线，形象站草地中央 -->
       <section
         class="surface relative overflow-hidden bg-linear-to-b from-accent/25 to-primary/15"
@@ -420,8 +489,6 @@ const actions = computed(() => {
           {{ tapText || moodText }}
         </p>
         <div class="flex justify-center pt-10 pb-6">
-          <!-- 点击目标包一层原生按钮（不用 daisyUI btn）：清掉 appearance / 边框 / 底色 / 内边距，
-               视觉上只剩形象；键盘 Tab 到它按 Enter / 空格也能摸。跳动 / 照料动画都在素材里 -->
           <button
             type="button"
             class="cursor-pointer appearance-none rounded-full border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary"
@@ -450,7 +517,6 @@ const actions = computed(() => {
         <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h2 class="text-title">{{ pet.name }}</h2>
           <span class="status-chip">{{ pet.stageName }}</span>
-          <!-- 手机上放大到 44px 触控高度，字保持小号，别抢名字的风头 -->
           <button
             type="button"
             class="btn btn-ghost btn-xs max-lg:btn-md max-lg:min-h-11 max-lg:text-sm"
@@ -485,7 +551,6 @@ const actions = computed(() => {
               <div class="h-2 rounded-full" :class="bar.tint" :style="{ width: bar.width }"></div>
             </div>
             <template v-if="bar.key === 'growth'">
-              <!-- 两端刻度（起点 / 封顶 180）：Ruling 20 删掉中间固定刻度 -->
               <i class="absolute top-1/2 left-0 h-3.5 w-px -translate-y-1/2 bg-base-content/30"></i>
               <i class="absolute top-1/2 right-0 h-3.5 w-px -translate-y-1/2 bg-base-content/30"></i>
             </template>
@@ -513,16 +578,13 @@ const actions = computed(() => {
         <button type="button" class="btn btn-ghost max-lg:btn-lg" :disabled="busy" @click="openCollection">
           图鉴
         </button>
-        <button type="button" class="btn btn-ghost max-lg:btn-lg" :disabled="busy" @click="release">
-          送去宠物乐园
-        </button>
       </div>
     </template>
 
     <!-- 开箱揭晓：领养 POST 成功后挂载，怎么关都在 finishAdopt 落地；sleep 传进去，夜间揭晓直接进睡姿 -->
     <PetRevealDialog v-if="reveal" :pet="reveal.pet" :sleep="sleeping" @close="finishAdopt" />
 
-    <!-- 图鉴 + 纪念册 -->
+    <!-- 图鉴 -->
     <PetCollectionDialog
       v-if="showCollection && collection"
       :collection="collection"

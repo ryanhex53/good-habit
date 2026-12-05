@@ -1,11 +1,11 @@
 <script setup lang="ts">
-// 图鉴 + 纪念册弹窗。图鉴按目录顺序「品种 × 毛色」36 格常驻：已发现的画形象（阶段取养到的最高阶段），
-// 未发现的画剪影 +「???」；纪念册列出已送去宠物乐园的每一只。
+// 图鉴弹窗：按目录顺序「品种 × 毛色」36 格常驻：已发现的画形象（阶段取养到的最高阶段），
+// 未发现的画剪影 +「???」。
 // - 形象是构建期预渲染的静帧 PNG（PetThumb → petThumbnail() 按约定 URL 校验存在，缓存按 物种:品种:毛色:阶段）。
 // - 白色弹窗上近白毛色会隐身：已发现的形象一律垫圆盘（backdrop）；剪影本身是黑的，不垫。
 // - 数据由父组件拉取（/api/pet/collection），这里只负责画。
 import { computed } from 'vue'
-import type { PetAlbumEntry, PetCollection } from '../../types'
+import type { PetCollection } from '../../types'
 import BaseDialog from '../ui/BaseDialog.vue'
 import PetThumb from './PetThumb.vue'
 
@@ -23,11 +23,6 @@ const total = computed(() => rows.value.reduce((n, r) => n + r.breed.variants.le
 const discovered = computed(() =>
   rows.value.reduce((n, r) => n + r.breed.variants.filter((v) => v.discovered).length, 0),
 )
-
-// 纪念册：养了几天 = 送走 − 领养，同天领养送走也算 1 天
-function days(a: PetAlbumEntry): number {
-  return Math.max(1, Math.floor((a.releasedAt - a.adoptedAt) / 86400000))
-}
 </script>
 
 <template>
@@ -38,10 +33,9 @@ function days(a: PetAlbumEntry): number {
         <span class="text-sm text-base-content/60">已收集 {{ discovered }} / {{ total }}</span>
       </div>
 
-      <!-- 列表区限高、内部滚动：纪念册标题不被挤掉。它是弹窗里唯一可聚焦的元素（可滚动容器），
-           键盘聚焦时的默认黑框会压住行首品种名，改成项目同款橙色外扩焦点环 -->
+      <!-- 列表区限高、内部滚动；键盘聚焦改用项目同款橙色外扩焦点环 -->
       <div
-        class="flex max-h-[50dvh] flex-col gap-2 overflow-y-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+        class="flex max-h-[68dvh] flex-col gap-2 overflow-y-auto focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
       >
         <!-- 每个品种一行：品种名 + 三个毛色槽（普通 / 稀有 / 超稀有） -->
         <div v-for="row in rows" :key="row.species + ':' + row.breed.key" class="flex items-start gap-3">
@@ -78,33 +72,6 @@ function days(a: PetAlbumEntry): number {
             </div>
           </div>
         </div>
-      </div>
-
-      <!-- 纪念册：送去宠物乐园的每一只 -->
-      <div class="flex flex-col gap-2">
-        <h4 class="text-base font-bold">纪念册</h4>
-        <p v-if="!collection.album.length" class="text-sm text-base-content/60">
-          还没有送去宠物乐园的小伙伴
-        </p>
-        <ul v-else class="flex flex-col gap-2">
-          <li v-for="a in collection.album" :key="a.uuid" class="flex items-center gap-3">
-            <PetThumb
-              :species="a.species"
-              :breed="a.breed"
-              :variant="a.variant"
-              :stage="a.stage"
-              :size="40"
-              backdrop
-            />
-            <div class="min-w-0">
-              <p class="text-sm font-medium">{{ a.name }}</p>
-              <p class="text-xs text-base-content/60">
-                {{ a.breedName }}·{{ a.variantName }} · {{ a.personalityName }} · 养到{{ a.stageName }} ·
-                {{ days(a) }} 天
-              </p>
-            </div>
-          </li>
-        </ul>
       </div>
     </div>
   </BaseDialog>

@@ -316,20 +316,16 @@ func seedPetFam(t *testing.T, dbs *db.DBs) (fam, child, child2 int64) {
 	return fam, child, child2
 }
 
-// insPet 插入一只宠物（sick=0）；released=true 写入 released_at=1（已送去乐园）。
-func insPet(t *testing.T, dbs *db.DBs, fam, child int64, uuid string, released bool, growth, satiety, clean, anchor, adopted int64) {
+// insPet 插入一只宠物（sick=0）。
+func insPet(t *testing.T, dbs *db.DBs, fam, child int64, uuid string, growth, satiety, clean, anchor, adopted int64) {
 	t.Helper()
 	now := time.Now().UnixMilli()
-	var rel any
-	if released {
-		rel = int64(1)
-	}
 	err := dbs.WithTx(func(tx *sql.Tx) error {
 		_, err := tx.Exec(
-			`INSERT INTO pets (uuid, family_id, child_id, species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at, released_at, created_at)
-			 VALUES (?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?)`,
-			uuid, fam, child, "cat", "狸花", "common", "calm", "咪咪",
-			growth, satiety, clean, anchor, adopted, rel, now)
+			`INSERT INTO pets (uuid, family_id, child_id, species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at, created_at)
+			 VALUES (?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)`,
+			uuid, fam, child, "cat", "orange", "common", "calm", "咪咪",
+			growth, satiety, clean, anchor, adopted, now)
 		return err
 	})
 	if err != nil {
@@ -341,9 +337,8 @@ func TestLoadAllPetsAndPrices(t *testing.T) {
 	dbs := newDB(t)
 	fam, child, child2 := seedPetFam(t, dbs)
 	now := time.Now().UnixMilli()
-	insPet(t, dbs, fam, child, "gone-1", true, 3, 44, 55, now-1000, now-2000) // child 归档
-	insPet(t, dbs, fam, child, "cur-1", false, 5, 77, 66, now-300, now-6000)  // child 当前
-	insPet(t, dbs, fam, child2, "gone-2", true, 1, 22, 33, now-500, now-7000) // child2 只有归档
+	insPet(t, dbs, fam, child, "cur-1", 5, 77, 66, now-300, now-6000)
+	insPet(t, dbs, fam, child, "cur-2", 12, 88, 99, now-100, now-2000)
 
 	s := New()
 	if err := s.LoadAll(dbs); err != nil {
@@ -351,20 +346,20 @@ func TestLoadAllPetsAndPrices(t *testing.T) {
 	}
 
 	c := s.Child(child)
-	if c.Pet == nil {
-		t.Fatal("child 应挂当前宠物")
+	if len(c.Pets) != 2 {
+		t.Fatalf("child 宠物数 = %d, want 2", len(c.Pets))
 	}
-	if c.Pet.UUID != "cur-1" {
-		t.Errorf("Pet.UUID = %q, want cur-1", c.Pet.UUID)
+	if c.Pets[0].UUID != "cur-1" || c.Pets[1].UUID != "cur-2" {
+		t.Errorf("宠物顺序 = %q/%q, want cur-1/cur-2", c.Pets[0].UUID, c.Pets[1].UUID)
 	}
-	if c.Pet.Satiety != 77 || c.Pet.Cleanliness != 66 || c.Pet.Growth != 5 {
-		t.Errorf("Pet 数值 = %d/%d/%d, want 77/66/5", c.Pet.Satiety, c.Pet.Cleanliness, c.Pet.Growth)
+	if c.Pets[0].Satiety != 77 || c.Pets[0].Cleanliness != 66 || c.Pets[0].Growth != 5 {
+		t.Errorf("Pet[0] 数值 = %d/%d/%d, want 77/66/5", c.Pets[0].Satiety, c.Pets[0].Cleanliness, c.Pets[0].Growth)
 	}
-	if c.Pet.AnchorAt != now-300 || c.Pet.AdoptedAt != now-6000 {
-		t.Errorf("Pet 时间 = %d/%d, want %d/%d", c.Pet.AnchorAt, c.Pet.AdoptedAt, now-300, now-6000)
+	if c.Pets[0].AnchorAt != now-300 || c.Pets[0].AdoptedAt != now-6000 {
+		t.Errorf("Pet[0] 时间 = %d/%d, want %d/%d", c.Pets[0].AnchorAt, c.Pets[0].AdoptedAt, now-300, now-6000)
 	}
-	if s.Child(child2).Pet != nil {
-		t.Error("child2 只有归档宠物，Pet 应为 nil")
+	if len(s.Child(child2).Pets) != 0 {
+		t.Errorf("child2 无宠物，Pets 数 = %d, want 0", len(s.Child(child2).Pets))
 	}
 
 	fc := s.Family(fam)
@@ -377,7 +372,7 @@ func TestLoadAllPetsAndPrices(t *testing.T) {
 	}
 }
 
-func TestLoadPetHydrate(t *testing.T) {
+func TestLoadPetsHydrate(t *testing.T) {
 	dbs := newDB(t)
 	fam, child, _ := seedPetFam(t, dbs)
 	now := time.Now().UnixMilli()
@@ -386,33 +381,20 @@ func TestLoadPetHydrate(t *testing.T) {
 	if err := s.LoadAll(dbs); err != nil {
 		t.Fatalf("LoadAll: %v", err)
 	}
-	if s.Child(child).Pet != nil {
+	if len(s.Child(child).Pets) != 0 {
 		t.Fatal("初始应无宠物")
 	}
 
-	insPet(t, dbs, fam, child, "cur-2", false, 2, 90, 85, now-100, now-5000)
-	if err := s.LoadPet(dbs, child); err != nil {
-		t.Fatalf("LoadPet: %v", err)
+	insPet(t, dbs, fam, child, "cur-1", 2, 90, 85, now-100, now-5000)
+	insPet(t, dbs, fam, child, "cur-2", 8, 70, 60, now-50, now-3000)
+	if err := s.LoadPets(dbs, child); err != nil {
+		t.Fatalf("LoadPets: %v", err)
 	}
-	p := s.Child(child).Pet
-	if p == nil || p.UUID != "cur-2" {
-		t.Fatalf("LoadPet 后 Pet = %+v, want uuid cur-2", p)
+	list := s.Child(child).Pets
+	if len(list) != 2 || list[0].UUID != "cur-1" || list[1].UUID != "cur-2" {
+		t.Fatalf("LoadPets 后 Pets = %+v, want [cur-1 cur-2]", list)
 	}
-	if p.Satiety != 90 || p.Cleanliness != 85 || p.Growth != 2 {
-		t.Errorf("Pet 数值 = %d/%d/%d, want 90/85/2", p.Satiety, p.Cleanliness, p.Growth)
-	}
-
-	// 送去乐园后（released_at 非 NULL）LoadPet 应置 nil
-	if err := dbs.WithTx(func(tx *sql.Tx) error {
-		_, err := tx.Exec("UPDATE pets SET released_at=? WHERE uuid='cur-2'", now)
-		return err
-	}); err != nil {
-		t.Fatalf("归档宠物: %v", err)
-	}
-	if err := s.LoadPet(dbs, child); err != nil {
-		t.Fatalf("LoadPet 归档后: %v", err)
-	}
-	if s.Child(child).Pet != nil {
-		t.Error("归档后 Pet 应为 nil")
+	if list[0].Satiety != 90 || list[0].Cleanliness != 85 || list[0].Growth != 2 {
+		t.Errorf("Pet[0] 数值 = %d/%d/%d, want 90/85/2", list[0].Satiety, list[0].Cleanliness, list[0].Growth)
 	}
 }

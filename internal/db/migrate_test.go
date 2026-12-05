@@ -2,7 +2,6 @@ package db
 
 import (
 	"database/sql"
-	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -269,9 +268,9 @@ func TestMigrateFromV3PreservesLedger(t *testing.T) {
 	}
 }
 
-// TestPetCurrentUniqueIndexAndPrices：部分唯一索引在数据库层兜底「一次一只」；
+// TestMultiPetsAndPrices：同一孩子可同时领养多只宠物（无唯一约束限制）；
 // 四项宠物价格默认 30 / 3 / 2 / 5。
-func TestPetCurrentUniqueIndexAndPrices(t *testing.T) {
+func TestMultiPetsAndPrices(t *testing.T) {
 	dbs := open(t)
 	if err := dbs.Migrate(migrations.FS); err != nil {
 		t.Fatalf("Migrate: %v", err)
@@ -306,25 +305,18 @@ func TestPetCurrentUniqueIndexAndPrices(t *testing.T) {
 	if err := insertPet("pet-1", "dog", "shiba", "common", "calm", "小白"); err != nil {
 		t.Fatalf("插第一只宠物: %v", err)
 	}
-
-	// 同一孩子第二只未归档宠物：撞部分唯一索引
-	err := insertPet("pet-2", "duck", "yellow", "rare", "glutton", "小黄")
-	if err == nil {
-		t.Fatalf("第二只未归档宠物应被唯一索引拒绝")
-	}
-	if !strings.Contains(err.Error(), "UNIQUE constraint failed") {
-		t.Errorf("错误信息应含 UNIQUE constraint failed, got: %v", err)
-	}
-
-	// 归档第一只后可再领养
-	if err := dbs.WithTx(func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE pets SET released_at = 1 WHERE uuid = 'pet-1'`)
-		return err
-	}); err != nil {
-		t.Fatalf("归档第一只: %v", err)
+	if err := insertPet("pet-2", "duck", "yellow", "rare", "glutton", "小黄"); err != nil {
+		t.Fatalf("插第二只宠物应成功: %v", err)
 	}
 	if err := insertPet("pet-3", "chicken", "yellow", "ultra", "lively", "小黄鸡"); err != nil {
-		t.Fatalf("归档后应可再领养: %v", err)
+		t.Fatalf("插第三只宠物应成功: %v", err)
+	}
+	var cnt int64
+	if err := dbs.Read.QueryRow("SELECT COUNT(*) FROM pets WHERE child_id = ?", cid).Scan(&cnt); err != nil {
+		t.Fatalf("查宠物数: %v", err)
+	}
+	if cnt != 3 {
+		t.Errorf("宠物行数 = %d, want 3", cnt)
 	}
 
 	var adopt, feed, bath, treat int64

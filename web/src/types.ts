@@ -109,7 +109,7 @@ export interface OverviewChild {
   balance: number
   unfulfilled: number
   hasPending: boolean
-  pet: OverviewPet | null // null = 还没领养宠物
+  pets: OverviewPet[] // 空数组 = 还没领养宠物
 }
 
 export interface OverviewInfo {
@@ -179,7 +179,7 @@ export interface PetPrices {
 }
 
 export interface PetInfo {
-  pet: PetView | null
+  pets: PetView[]
   balance: number
   prices: PetPrices
 }
@@ -192,11 +192,6 @@ export interface PetActionResp {
 
 export interface PetRenameResp {
   pet: PetView
-}
-
-export interface PetReleaseResp {
-  pet: null
-  balance: number
 }
 
 export interface PetVariantEntry {
@@ -219,28 +214,8 @@ export interface PetSpeciesEntry {
   breeds: PetBreedEntry[]
 }
 
-export interface PetAlbumEntry {
-  uuid: string
-  name: string
-  species: PetSpeciesKey
-  speciesName: string
-  breed: string
-  breedName: string
-  variant: PetVariant
-  variantName: string
-  rarity: 0 | 1 | 2
-  personality: string
-  personalityName: string
-  growth: number
-  stage: PetStageLevel
-  stageName: string
-  adoptedAt: number
-  releasedAt: number
-}
-
 export interface PetCollection {
   catalog: PetSpeciesEntry[]
-  album: PetAlbumEntry[]
 }
 
 export interface PetConfig {
@@ -251,6 +226,7 @@ export interface PetConfig {
 }
 
 export interface OverviewPet {
+  uuid: string
   name: string
   species: PetSpeciesKey
   speciesName: string

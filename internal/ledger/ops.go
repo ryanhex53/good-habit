@@ -177,21 +177,19 @@ func nullablePicked(p *int) any {
 // PetOp：宠物动作。adopt → INSERT pets；其余 → UPDATE pets（影响行数必须恰为 1）；
 // Delta != 0 时再写一条 kind='pet' 账单行（note = 宠物名）；最后 setBalance。
 type PetOp struct {
-	UUID, Action        string // Action: adopt | feed | bath | treat | release | rename
+	UUID, Action        string // Action: adopt | feed | bath | treat | rename
 	FamilyID, ChildID   int64
 	Delta, BalanceAfter int64
 	UserAgent           string
 	Pet                 pets.State
-	ReleasedAt          int64 // > 0 → 归档
 	CreatedAt           int64
 }
 
 func (o PetOp) Apply(tx *sql.Tx) error {
 	if o.Action == "adopt" {
-		// released_at 固定 NULL：刚领养的宠物必然未归档
 		_, err := tx.Exec(
-			`INSERT INTO pets (uuid, family_id, child_id, species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at, released_at, created_at)
-			 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,?)`,
+			`INSERT INTO pets (uuid, family_id, child_id, species, breed, variant, personality, name, growth, satiety, cleanliness, sick, anchor_at, adopted_at, created_at)
+			 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			o.Pet.UUID, o.FamilyID, o.ChildID,
 			o.Pet.Species, o.Pet.Breed, o.Pet.Variant, o.Pet.Personality, o.Pet.Name,
 			o.Pet.Growth, o.Pet.Satiety, o.Pet.Cleanliness, o.Pet.Sick,
@@ -201,11 +199,10 @@ func (o PetOp) Apply(tx *sql.Tx) error {
 			return fmt.Errorf("adopt 插入 pets: %w", err)
 		}
 	} else {
-		// released_at > 0 → 归档（送去宠物乐园），否则保持 NULL
 		res, err := tx.Exec(
-			`UPDATE pets SET name=?, growth=?, satiety=?, cleanliness=?, sick=?, anchor_at=?, released_at=? WHERE uuid=?`,
+			`UPDATE pets SET name=?, growth=?, satiety=?, cleanliness=?, sick=?, anchor_at=? WHERE uuid=?`,
 			o.Pet.Name, o.Pet.Growth, o.Pet.Satiety, o.Pet.Cleanliness, o.Pet.Sick,
-			o.Pet.AnchorAt, nullInt64(o.ReleasedAt), o.Pet.UUID,
+			o.Pet.AnchorAt, o.Pet.UUID,
 		)
 		if err != nil {
 			return fmt.Errorf("更新 pets: %w", err)
