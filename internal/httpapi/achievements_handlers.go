@@ -186,10 +186,12 @@ func (s *achievementService) viewOf(fam *store.FamilyConfig, a store.Achievement
 		if err != nil {
 			return v, err
 		}
+		progress := min(cur, a.ConditionValue)
 		row := childProgress{
-			ChildID:    childID,
-			Progress:   min(cur, a.ConditionValue),
-			Applicable: s.appliesTo(fam, a, childID),
+			ChildID:  childID,
+			Progress: progress,
+			// Applicable=false 仅当目标积分项仍不适用该孩子且进度为 0；有历史（进度非 0）一律视为适用
+			Applicable: s.appliesTo(fam, a, childID) || progress != 0,
 		}
 		if at := done[a.ID]; at != 0 {
 			row.AchievedAt = &at

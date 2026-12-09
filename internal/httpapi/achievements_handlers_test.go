@@ -266,4 +266,37 @@ func TestAchievementListProgress(t *testing.T) {
 		got.Summary != "累计获得「只给甲」5 次" || len(got.Children) != 2 {
 		t.Errorf("积分项软删后列表项不符: %+v", got)
 	}
+
+	// 有历史的孩子不打「不适用」：乙先在「两人项」记过 2 笔，家长再把范围收窄到甲（Review Focus 2）
+	both := mkScopedItem(t, h, pc, "两人项", 3, jia.ID, yi.ID)
+	for i := 0; i < 2; i++ {
+		doJSON(h, "POST", "/api/earnings", map[string]any{"childId": yi.ID, "rewardItemId": both.ID}, pc)
+	}
+	ach2 := mkAchievement(t, h, pc, map[string]any{
+		"title": "两人项成就", "conditionType": "item_count",
+		"conditionValue": 5, "refRewardItemId": both.ID, "rewardPoints": 1,
+	})
+	if rr := doJSON(h, "PATCH", apiPath("reward-items", both.ID), map[string]any{"childIds": []int64{jia.ID}}, pc); rr.Code != 200 {
+		t.Fatalf("收窄适用范围 = %d %s", rr.Code, rr.Body.String())
+	}
+	l = listAchievements(t, h, pc)
+	var got2 achOne
+	found := false
+	for _, a := range l.Achievements {
+		if a.ID == ach2.ID {
+			got2, found = a, true
+		}
+	}
+	if !found {
+		t.Fatalf("列表里没有成就 %d: %+v", ach2.ID, l.Achievements)
+	}
+	if len(got2.Children) != 2 {
+		t.Fatalf("收窄后应仍有两个孩子的进度: %+v", got2.Children)
+	}
+	if b := byChild(got2.Children, yi.ID); b.Progress != 2 || !b.Applicable {
+		t.Errorf("收窄后乙的进度 = %+v, want 2 适用（有历史不打不适用）", b)
+	}
+	if a := byChild(got2.Children, jia.ID); a.Progress != 0 || !a.Applicable {
+		t.Errorf("收窄后甲的进度 = %+v, want 0 适用", a)
+	}
 }
