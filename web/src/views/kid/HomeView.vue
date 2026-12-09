@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { api } from '../../api'
+import { settleAchievements } from '../../composables/useSettleAchievements'
 import BalanceCard from '../../components/BalanceCard.vue'
 import GuideList from '../../components/GuideList.vue'
 import PendingBanner from '../../components/PendingBanner.vue'
@@ -30,7 +31,18 @@ async function load() {
   petLoaded.value = true
 }
 
-onMounted(load)
+// 先结算、后加载：奖励到账后余额才是新的；结算失败不阻塞页面
+function enter() {
+  settleAchievements().then(load)
+}
+function onVisible() {
+  if (document.visibilityState === 'visible') enter()
+}
+onMounted(() => {
+  enter()
+  document.addEventListener('visibilitychange', onVisible)
+})
+onUnmounted(() => document.removeEventListener('visibilitychange', onVisible))
 </script>
 
 <template>

@@ -16,6 +16,7 @@ import PetStage from '../../components/pet/PetStage.vue'
 import PetThumb from '../../components/pet/PetThumb.vue'
 import { RARITY_NAME, SPECIES_LABEL, moodLine, tapLine } from '../../components/pet/catalog'
 import { useDialogs } from '../../composables/useDialogs'
+import { settleAchievements } from '../../composables/useSettleAchievements'
 import { useToast } from '../../composables/useToast'
 import type {
   PetActionResp,
@@ -151,6 +152,13 @@ async function load() {
   }
 }
 
+// 照料 / 领养后结算一次成就；有新达成（余额变了）就刷新
+function settleAfterAction() {
+  settleAchievements().then((r) => {
+    if (r && r.newlyAchieved.length > 0) load().catch(() => undefined)
+  })
+}
+
 function selectPet(uuid: string) {
   if (uuid === activeUuid.value && !adopting.value) return
   activeUuid.value = uuid
@@ -197,6 +205,7 @@ function finishAdopt() {
   if (!reveal.value) return
   applyAdopted(reveal.value)
   reveal.value = null
+  settleAfterAction()
 }
 
 function applyAdopted(resp: PetActionResp) {
@@ -233,6 +242,7 @@ async function act(action: PetAction) {
       collection.value = null // 图鉴的最高阶段可能更新
       toast.show(`🎉 ${resp.pet.name} 长成${resp.pet.stageName}啦！`)
     }
+    settleAfterAction()
   } catch (e) {
     toast.show(errMsg(e))
     load().catch(() => undefined)
@@ -430,6 +440,7 @@ const actions = computed(() => {
           <span class="text-xs text-base-content/55">随机毛色 · 随机性格</span>
         </button>
       </div>
+      <p class="text-center text-xs text-base-content/55">图鉴没集齐时，每次都会开出还没有的品种和毛色</p>
     </template>
 
     <!-- ===== 有宠物 ===== -->
