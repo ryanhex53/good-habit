@@ -80,6 +80,7 @@ func (s *server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/achievements", RequireRole("parent", s.handleAchievementCreate))
 	mux.HandleFunc("PATCH /api/achievements/{id}", RequireRole("parent", s.handleAchievementUpdate))
 	mux.HandleFunc("DELETE /api/achievements/{id}", RequireRole("parent", s.handleAchievementDelete))
+	mux.HandleFunc("POST /api/achievements/settle", RequireRole("child", s.handleAchievementSettle))
 
 	mux.HandleFunc("GET /api/prizes", RequireRole("parent", s.handlePrizesList))
 	mux.HandleFunc("POST /api/prizes", RequireRole("parent", s.handlePrizeCreate))

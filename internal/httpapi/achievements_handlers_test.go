@@ -1,10 +1,20 @@
 package httpapi
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"good-habit/internal/auth"
+	"good-habit/internal/config"
+	"good-habit/internal/ledger"
+	"good-habit/internal/pets"
+	"good-habit/internal/store"
 )
 
 type achChild struct {
@@ -298,5 +308,290 @@ func TestAchievementListProgress(t *testing.T) {
 	}
 	if a := byChild(got2.Children, jia.ID); a.Progress != 0 || !a.Applicable {
 		t.Errorf("收窄后甲的进度 = %+v, want 0 适用", a)
+	}
+}
+
+// addPet 直接往内存里放一只宠物（growth 为锚点成长值；168 = 成年）。
+func addPet(deps Deps, childID int64, species, breed, variant string, growth int64) {
+	st := pets.NewState(
+		species+"|"+breed+"|"+variant+"|"+fmt.Sprint(growth)+"|"+fmt.Sprint(time.Now().UnixNano()),
+		species, breed, variant, "calm", "宠", time.Now().UnixMilli())
+	st.Growth = growth
+	c := deps.Store.Child(childID)
+	c.Lock()
+	c.Pets = append(c.Pets, st)
+	c.Unlock()
+}
+
+type settleResp struct {
+	NewlyAchieved []award `json:"newlyAchieved"`
+}
+
+func settle(t *testing.T, h http.Handler, kc *http.Cookie) settleResp {
+	t.Helper()
+	rr := doJSON(h, "POST", "/api/achievements/settle", nil, kc)
+	if rr.Code != 200 {
+		t.Fatalf("settle = %d %s", rr.Code, rr.Body.String())
+	}
+	var resp settleResp
+	unmarshalTo(t, rr, &resp)
+	return resp
+}
+
+func TestAchievementSettleAwardsOnce(t *testing.T) {
+	deps, svc := newPetDeps(t) // 同步落盘：Enqueue 当场 WithTx
+	h := New(deps)
+	p := regParent(t, svc, "achset1")
+	pc := parentCookie(p.Token)
+	it := mkItem(t, h, pc, "刷牙", 5)
+	child := mkChild(t, h, pc, "achset1kid", "娃")
+	kc := loginAs(t, h, "achset1kid", "password8")
+	ach := mkAchievement(t, h, pc, map[string]any{
+		"title": "刷牙小达人", "conditionType": "item_count",
+		"conditionValue": 3, "refRewardItemId": it.ID, "rewardPoints": 20,
+	})
+	earn := func() {
+		doJSON(h, "POST", "/api/earnings", map[string]any{"childId": child.ID, "rewardItemId": it.ID}, pc)
+	}
+
+	earn()
+	earn()
+	// 孩子账户是懒创建的零值账户（标记 map 为 nil）：结算不得崩
+	if resp := settle(t, h, kc); resp.NewlyAchieved == nil || len(resp.NewlyAchieved) != 0 {
+		t.Fatalf("未达标结算应为空数组（不是 null）: %+v", resp.NewlyAchieved)
+	}
+	if got := deps.Store.Child(child.ID).Bal(); got != 10 {
+		t.Errorf("未达标余额 = %d, want 10", got)
+	}
+
+	earn()
+	resp := settle(t, h, kc)
+	if len(resp.NewlyAchieved) != 1 || resp.NewlyAchieved[0].AchievementID != ach.ID ||
+		resp.NewlyAchieved[0].Title != "刷牙小达人" || resp.NewlyAchieved[0].RewardPoints != 20 ||
+		resp.NewlyAchieved[0].AchievedAt <= 0 {
+		t.Errorf("达标结算 = %+v", resp.NewlyAchieved)
+	}
+	if got := deps.Store.Child(child.ID).Bal(); got != 35 {
+		t.Errorf("发奖后余额 = %d, want 35", got)
+	}
+	var kind, note string
+	var delta, refAch int64
+	if err := deps.DBs.Read.QueryRow(
+		"SELECT kind, delta, note, ref_achievement_id FROM ledger WHERE child_id=? AND kind='achievement'", child.ID).
+		Scan(&kind, &delta, &note, &refAch); err != nil {
+		t.Fatalf("查账单: %v", err)
+	}
+	if delta != 20 || note != "达成成就「刷牙小达人」" || refAch != ach.ID {
+		t.Errorf("🏆 行不符: %s %d %q ref=%d", kind, delta, note, refAch)
+	}
+	var stateN int64
+	deps.DBs.Read.QueryRow(
+		"SELECT COUNT(*) FROM achievement_state WHERE achievement_id=? AND child_id=?", ach.ID, child.ID).Scan(&stateN)
+	if stateN != 1 {
+		t.Errorf("achievement_state 行数 = %d, want 1", stateN)
+	}
+	assertLedgerChain(t, deps.DBs, child.ID)
+
+	// 再结算：不重发
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 0 {
+		t.Errorf("重复结算不应再发奖: %+v", resp.NewlyAchieved)
+	}
+	if got := deps.Store.Child(child.ID).Bal(); got != 35 {
+		t.Errorf("重复结算后余额 = %d, want 35", got)
+	}
+
+	// 目标积分项被软删后：按历史流水照常达成（Review Focus 1）
+	mkAchievement(t, h, pc, map[string]any{
+		"title": "护牙卫士", "conditionType": "item_count",
+		"conditionValue": 3, "refRewardItemId": it.ID, "rewardPoints": 1,
+	})
+	doJSON(h, "DELETE", apiPath("reward-items", it.ID), nil, pc)
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 1 || resp.NewlyAchieved[0].RewardPoints != 1 {
+		t.Errorf("积分项软删后应按历史达成: %+v", resp.NewlyAchieved)
+	}
+	if got := deps.Store.Child(child.ID).Bal(); got != 36 {
+		t.Errorf("余额 = %d, want 36", got)
+	}
+}
+
+func TestAchievementSettleAllTypes(t *testing.T) {
+	deps, svc := newPetDeps(t)
+	h := New(deps)
+	p := regParent(t, svc, "achset2")
+	pc := parentCookie(p.Token)
+	it := mkItem(t, h, pc, "五分项", 5)
+	child := mkChild(t, h, pc, "achset2kid", "娃")
+	doJSON(h, "POST", "/api/adjustments", map[string]any{"childId": child.ID, "delta": 1000, "note": "启动"}, pc)
+	kc := loginAs(t, h, "achset2kid", "password8")
+	earn := func() {
+		doJSON(h, "POST", "/api/earnings", map[string]any{"childId": child.ID, "rewardItemId": it.ID}, pc)
+	}
+	achTotal := mkAchievement(t, h, pc, map[string]any{"title": "得分", "conditionType": "total_earn_points", "conditionValue": 12, "rewardPoints": 1})
+	achAdult := mkAchievement(t, h, pc, map[string]any{"title": "成年", "conditionType": "adult_pets", "conditionValue": 1, "rewardPoints": 2})
+	achColA := mkAchievement(t, h, pc, map[string]any{"title": "鸡齐", "conditionType": "collection_adult", "conditionValue": 2, "refSpecies": "chicken", "rewardPoints": 3})
+	achColO := mkAchievement(t, h, pc, map[string]any{"title": "猫齐", "conditionType": "collection_adopted", "conditionValue": 2, "refSpecies": "cat", "rewardPoints": 4})
+
+	// 得分 10 + 手动调整 50：调整不计入累计得分 → 都不达成
+	earn()
+	earn()
+	doJSON(h, "POST", "/api/adjustments", map[string]any{"childId": child.ID, "delta": 50, "note": "不算"}, pc)
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 0 {
+		t.Fatalf("尚无成就应达成: %+v", resp.NewlyAchieved)
+	}
+
+	// 得分到 15（≥12）；一只成年小鸡；一只幼年小猫 → 达成「得分」「成年」，两个收集类各 1/2
+	earn()
+	addPet(deps, child.ID, "chicken", "yellow", "common", 168)
+	addPet(deps, child.ID, "cat", "orange", "common", 0)
+	resp := settle(t, h, kc)
+	if len(resp.NewlyAchieved) != 2 || resp.NewlyAchieved[0].AchievementID != achTotal.ID ||
+		resp.NewlyAchieved[1].AchievementID != achAdult.ID {
+		t.Errorf("第二轮结算 = %+v", resp.NewlyAchieved)
+	}
+	if got := deps.Store.Child(child.ID).Bal(); got != 1068 {
+		t.Errorf("余额 = %d, want 1068", got)
+	}
+
+	// 第二格成年小鸡 + 第二种小猫 → 两个收集类达成
+	addPet(deps, child.ID, "chicken", "yellow", "rare", 168)
+	addPet(deps, child.ID, "cat", "tabby", "common", 0)
+	resp = settle(t, h, kc)
+	if len(resp.NewlyAchieved) != 2 || resp.NewlyAchieved[0].AchievementID != achColA.ID ||
+		resp.NewlyAchieved[1].AchievementID != achColO.ID {
+		t.Errorf("第三轮结算 = %+v", resp.NewlyAchieved)
+	}
+	if got := deps.Store.Child(child.ID).Bal(); got != 1075 {
+		t.Errorf("余额 = %d, want 1075", got)
+	}
+	assertLedgerChain(t, deps.DBs, child.ID)
+}
+
+func TestAchievementSettleConcurrent(t *testing.T) {
+	deps, svc := newPetDeps(t)
+	h := New(deps)
+	p := regParent(t, svc, "achset3")
+	pc := parentCookie(p.Token)
+	child := mkChild(t, h, pc, "achset3kid", "娃")
+	kc := loginAs(t, h, "achset3kid", "password8")
+	mkAchievement(t, h, pc, map[string]any{"title": "一", "conditionType": "adult_pets", "conditionValue": 1, "rewardPoints": 7})
+	addPet(deps, child.ID, "duck", "yellow", "common", 168)
+
+	var wg sync.WaitGroup
+	var hits int32
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			rr := doJSON(h, "POST", "/api/achievements/settle", nil, kc)
+			if strings.Contains(rr.Body.String(), `"achievementId"`) {
+				atomic.AddInt32(&hits, 1)
+			}
+		}()
+	}
+	wg.Wait()
+	if hits != 1 {
+		t.Errorf("并发结算发奖次数 = %d, want 1", hits)
+	}
+	if got := deps.Store.Child(child.ID).Bal(); got != 7 {
+		t.Errorf("余额 = %d, want 7", got)
+	}
+	var n int64
+	deps.DBs.Read.QueryRow("SELECT COUNT(*) FROM ledger WHERE child_id=? AND kind='achievement'", child.ID).Scan(&n)
+	if n != 1 {
+		t.Errorf("achievement 账单行 = %d, want 1", n)
+	}
+}
+
+func TestAchievementSettleSelfHeals(t *testing.T) {
+	deps, svc := newPetDeps(t)
+	h := New(deps)
+	p := regParent(t, svc, "achset4")
+	pc := parentCookie(p.Token)
+	child := mkChild(t, h, pc, "achset4kid", "娃")
+	kc := loginAs(t, h, "achset4kid", "password8")
+	ach := mkAchievement(t, h, pc, map[string]any{"title": "一", "conditionType": "adult_pets", "conditionValue": 1, "rewardPoints": 7})
+	addPet(deps, child.ID, "dog", "shiba", "common", 168)
+	settle(t, h, kc)
+
+	// 模拟内存标记漏载（DB 仍有标记）：只补内存，不发奖
+	c := deps.Store.Child(child.ID)
+	c.Lock()
+	delete(c.Achievements, ach.ID)
+	c.Unlock()
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 0 {
+		t.Errorf("内存漏载时不应重发: %+v", resp.NewlyAchieved)
+	}
+	if got := deps.Store.Child(child.ID).Bal(); got != 7 {
+		t.Errorf("余额 = %d, want 7", got)
+	}
+	if done, _ := c.AchievementSnapshot(); done[ach.ID] == 0 {
+		t.Error("漏载的标记应被补回内存")
+	}
+}
+
+func TestAchievementSettleRoleAndInactive(t *testing.T) {
+	deps, svc := newPetDeps(t)
+	h := New(deps)
+	p := regParent(t, svc, "achset5")
+	pc := parentCookie(p.Token)
+	child := mkChild(t, h, pc, "achset5kid", "娃")
+	kc := loginAs(t, h, "achset5kid", "password8")
+	off := mkAchievement(t, h, pc, map[string]any{"title": "停用", "conditionType": "adult_pets", "conditionValue": 1, "rewardPoints": 9})
+	doJSON(h, "PATCH", apiPath("achievements", off.ID), map[string]any{"active": false}, pc)
+	addPet(deps, child.ID, "dog", "shiba", "common", 168)
+
+	if rr := doJSON(h, "POST", "/api/achievements/settle", nil, pc); rr.Code != 403 {
+		t.Errorf("家长结算 = %d, want 403", rr.Code)
+	}
+	if rr := doJSON(h, "POST", "/api/achievements/settle", nil); rr.Code != 401 {
+		t.Errorf("未登录结算 = %d, want 401", rr.Code)
+	}
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 0 {
+		t.Errorf("停用的成就不应判定: %+v", resp.NewlyAchieved)
+	}
+	if got := deps.Store.Child(child.ID).Bal(); got != 0 {
+		t.Errorf("余额 = %d, want 0", got)
+	}
+}
+
+func TestAchievementReactivationKeepsMarker(t *testing.T) {
+	deps, svc := newPetDeps(t)
+	h := New(deps)
+	p := regParent(t, svc, "achreact")
+	pc := parentCookie(p.Token)
+	it := mkItem(t, h, pc, "一次", 5)
+	child := mkChild(t, h, pc, "achreactkid", "娃")
+	kc := loginAs(t, h, "achreactkid", "password8")
+	mkAchievement(t, h, pc, map[string]any{"title": "一", "conditionType": "item_count", "conditionValue": 1, "refRewardItemId": it.ID, "rewardPoints": 20})
+	doJSON(h, "POST", "/api/earnings", map[string]any{"childId": child.ID, "rewardItemId": it.ID}, pc)
+	settle(t, h, kc)
+
+	// 停用 → 模拟重启（全新 store，只载启用中的孩子）→ 恢复启用
+	doJSON(h, "PATCH", apiPath("children", child.ID), map[string]any{"active": false}, pc)
+	apply := func(op ledger.Op) { _ = deps.DBs.WithTx(op.Apply) }
+	st2 := store.New()
+	if err := st2.LoadAll(deps.DBs); err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+	h2 := New(Deps{
+		Cfg: config.Config{}, DBs: deps.DBs, Store: st2,
+		Auth:    &auth.Service{DBs: deps.DBs, Store: st2, Enqueue: apply, LockWindow: time.Minute},
+		Enqueue: apply, Flush: func() error { return nil },
+	})
+	putSession(t, st2, p.Token, "parent")
+	if rr := doJSON(h2, "PATCH", apiPath("children", child.ID), map[string]any{"active": true}, parentCookie(p.Token)); rr.Code != 200 {
+		t.Fatalf("恢复启用 = %d %s", rr.Code, rr.Body.String())
+	}
+	kc2 := loginAs(t, h2, "achreactkid", "password8")
+	if resp := settle(t, h2, kc2); len(resp.NewlyAchieved) != 0 {
+		t.Errorf("恢复启用后不应重发: %+v", resp.NewlyAchieved)
+	}
+	if got := st2.Child(child.ID).Bal(); got != 25 {
+		t.Errorf("恢复后余额 = %d, want 25", got)
+	}
+	var n int64
+	deps.DBs.Read.QueryRow("SELECT COUNT(*) FROM ledger WHERE child_id=? AND kind='achievement'", child.ID).Scan(&n)
+	if n != 1 {
+		t.Errorf("achievement 账单行 = %d, want 1", n)
 	}
 }

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -229,6 +230,119 @@ func isConditionType(t string) bool {
 // isCollectionType 是否图鉴收集类。
 func isCollectionType(t string) bool {
 	return t == "collection_adult" || t == "collection_adopted"
+}
+
+// award 一次新达成的奖励。
+type award struct {
+	AchievementID int64  `json:"achievementId"`
+	Title         string `json:"title"`
+	RewardPoints  int64  `json:"rewardPoints"`
+	AchievedAt    int64  `json:"achievedAt"`
+}
+
+// settle 结算一个孩子：对每个启用中且未达成的成就算当前值，达标即发奖（一次性）。
+// 顺序：Flush → 加锁拷贝 → 解锁算 metric → 有待发项则查 DB 标记对账 → 加锁发奖入队 → 解锁 → Flush。
+// 内存漏载而 DB 已有标记：只补内存、不发奖。返回的切片恒非 nil。
+func (s *achievementService) settle(familyID, childID int64, now int64) ([]award, error) {
+	// 先 Flush：让 COUNT/SUM 读到最近入账；Flush 出错不改变结算结果，只记日志
+	if s.flush != nil {
+		if err := s.flush(); err != nil {
+			slog.Warn("结算前 Flush 失败", "err", err)
+		}
+	}
+	fam := s.store.Family(familyID)
+	if fam == nil {
+		return []award{}, nil
+	}
+	acct := s.store.Child(childID)
+	done, list := acct.AchievementSnapshot()
+	pending := []store.Achievement{}
+	for i := range fam.Achievements {
+		a := fam.Achievements[i]
+		if !a.Active || done[a.ID] != 0 {
+			continue
+		}
+		cur, err := s.metric(a, childID, list, now)
+		if err != nil {
+			return nil, err
+		}
+		if cur >= a.ConditionValue {
+			pending = append(pending, a)
+		}
+	}
+	if len(pending) == 0 {
+		return []award{}, nil
+	}
+	// 发奖前与 DB 标记对账（防线②）：内存漏载而 DB 已有标记时只回填内存、不发奖
+	dbDone := map[int64]int64{}
+	rows, err := s.dbs.Read.Query(
+		"SELECT achievement_id, achieved_at FROM achievement_state WHERE child_id=?", childID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var id, at int64
+		if err := rows.Scan(&id, &at); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		dbDone[id] = at
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+
+	awards := []award{}
+	acct.Lock()
+	for _, a := range pending {
+		if acct.Achievements[a.ID] != 0 { // 防线①：锁内核对内存标记（并发双发）
+			continue
+		}
+		if acct.Achievements == nil {
+			acct.Achievements = make(map[int64]int64)
+		}
+		if t, ok := dbDone[a.ID]; ok { // DB 已记、内存漏载：只补内存，不发奖
+			acct.Achievements[a.ID] = t
+			continue
+		}
+		// 防线③由 AchievementOp 落盘兜底：achievement_state 主键冲突 → 整笔回滚
+		acct.Balance += a.RewardPoints
+		acct.Achievements[a.ID] = now
+		s.enqueue(ledger.AchievementOp{
+			UUID:          ledger.NewUUID(),
+			FamilyID:      familyID,
+			ChildID:       childID,
+			AchievementID: a.ID,
+			Delta:         a.RewardPoints,
+			BalanceAfter:  acct.Balance,
+			Note:          "达成成就「" + a.Title + "」",
+			CreatedAt:     now,
+		})
+		awards = append(awards, award{
+			AchievementID: a.ID, Title: a.Title, RewardPoints: a.RewardPoints, AchievedAt: now,
+		})
+	}
+	acct.Unlock()
+	// 响应前落盘：随后的账单 / 余额读取能看到新行
+	if s.flush != nil {
+		if err := s.flush(); err != nil {
+			slog.Warn("结算后 Flush 失败", "err", err)
+		}
+	}
+	return awards, nil
+}
+
+// POST /api/achievements/settle：孩子结算自己，返回本次新达成的奖励（恒非 nil，无新达成时为空数组）。
+func (s *server) handleAchievementSettle(w http.ResponseWriter, r *http.Request) {
+	sess, _ := SessionFrom(r)
+	awards, err := s.achv.settle(sess.FamilyID, sess.UserID, time.Now().UnixMilli())
+	if err != nil {
+		writeInternal(w, r, err, "结算成就失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"newlyAchieved": awards})
 }
 
 // POST /api/achievements：创建，返回成就视图。
