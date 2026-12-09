@@ -137,7 +137,7 @@ function tick(now: number): void {
   }
 }
 
-/** 从 (originX, originY)（视口像素）喷一把彩色碎片，约 2 秒后自行清理。 */
+/** 从 (originX, originY)（视口像素）喷一把彩色碎片，约 2 秒后自行清理；系统开了「减少动态效果」时不喷。 */
 export function burstConfetti(originX: number, originY: number): void {
   // 尊重系统「减少动态效果」：只出庆祝卡，不喷礼花
   if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return

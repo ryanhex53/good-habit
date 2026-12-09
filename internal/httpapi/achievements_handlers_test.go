@@ -595,3 +595,76 @@ func TestAchievementReactivationKeepsMarker(t *testing.T) {
 		t.Errorf("achievement 账单行 = %d, want 1", n)
 	}
 }
+
+// TestAchievementSettleNoFamilySnapshot 全新 store 一个家庭快照都没载过：结算返回 200 + 空数组（不是 null）。
+func TestAchievementSettleNoFamilySnapshot(t *testing.T) {
+	deps, svc := newPetDeps(t)
+	h := New(deps)
+	p := regParent(t, svc, "achset6")
+	pc := parentCookie(p.Token)
+	mkChild(t, h, pc, "achset6kid", "娃")
+
+	// 照 TestAchievementReactivationKeepsMarker：全新 store 装配 handler（不 LoadAll，无任何家庭快照）
+	st2 := store.New()
+	apply := func(op ledger.Op) { _ = deps.DBs.WithTx(op.Apply) }
+	h2 := New(Deps{
+		Cfg: config.Config{}, DBs: deps.DBs, Store: st2,
+		Auth:    &auth.Service{DBs: deps.DBs, Store: st2, Enqueue: apply, LockWindow: time.Minute},
+		Enqueue: apply, Flush: func() error { return nil },
+	})
+	kc := loginAs(t, h2, "achset6kid", "password8")
+	if resp := settle(t, h2, kc); resp.NewlyAchieved == nil || len(resp.NewlyAchieved) != 0 {
+		t.Errorf("无家庭快照的结算应返回空数组（不是 null）: %+v", resp.NewlyAchieved)
+	}
+}
+
+// TestAchievementSettleAfterLoweringTarget 家长把 N 调低到已登记次数：下次结算发奖一次，再结算不重发。
+func TestAchievementSettleAfterLoweringTarget(t *testing.T) {
+	deps, svc := newPetDeps(t)
+	h := New(deps)
+	p := regParent(t, svc, "achset7")
+	pc := parentCookie(p.Token)
+	it := mkItem(t, h, pc, "刷牙", 5)
+	child := mkChild(t, h, pc, "achset7kid", "娃")
+	kc := loginAs(t, h, "achset7kid", "password8")
+	ach := mkAchievement(t, h, pc, map[string]any{
+		"title": "刷牙小达人", "conditionType": "item_count",
+		"conditionValue": 3, "refRewardItemId": it.ID, "rewardPoints": 20,
+	})
+	earn := func() {
+		doJSON(h, "POST", "/api/earnings", map[string]any{"childId": child.ID, "rewardItemId": it.ID}, pc)
+	}
+	earn()
+	earn()
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 0 {
+		t.Fatalf("未达 N=3 不应发奖: %+v", resp.NewlyAchieved)
+	}
+
+	// N: 3 → 2，已登记的 2 次即达标
+	if rr := doJSON(h, "PATCH", apiPath("achievements", ach.ID), map[string]any{"conditionValue": 2}, pc); rr.Code != 200 {
+		t.Fatalf("调低 N = %d %s", rr.Code, rr.Body.String())
+	}
+	resp := settle(t, h, kc)
+	if len(resp.NewlyAchieved) != 1 || resp.NewlyAchieved[0].AchievementID != ach.ID ||
+		resp.NewlyAchieved[0].RewardPoints != 20 || resp.NewlyAchieved[0].AchievedAt <= 0 {
+		t.Errorf("调低 N 后结算 = %+v", resp.NewlyAchieved)
+	}
+	if got := deps.Store.Child(child.ID).Bal(); got != 30 { // 2 × 5 分 + 奖励 20
+		t.Errorf("发奖后余额 = %d, want 30", got)
+	}
+	var n int64
+	deps.DBs.Read.QueryRow(
+		"SELECT COUNT(*) FROM achievement_state WHERE achievement_id=? AND child_id=?", ach.ID, child.ID).Scan(&n)
+	if n != 1 {
+		t.Errorf("achievement_state 行数 = %d, want 1", n)
+	}
+	assertLedgerChain(t, deps.DBs, child.ID)
+
+	// 再结算：不重发
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 0 {
+		t.Errorf("重复结算不应再发奖: %+v", resp.NewlyAchieved)
+	}
+	if got := deps.Store.Child(child.ID).Bal(); got != 30 {
+		t.Errorf("重复结算后余额 = %d, want 30", got)
+	}
+}

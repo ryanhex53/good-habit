@@ -394,6 +394,9 @@ func (s *Store) loadFamily(dbs *db.DBs, familyID int64) error {
 		fc.Achievements = append(fc.Achievements, a)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("遍历家庭 %d 成就: %w", familyID, err)
+	}
 
 	s.SetFamily(fc)
 	return nil

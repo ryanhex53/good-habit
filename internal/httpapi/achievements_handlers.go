@@ -242,7 +242,7 @@ type award struct {
 
 // settle 结算一个孩子：对每个启用中且未达成的成就算当前值，达标即发奖（一次性）。
 // 顺序：Flush → 加锁拷贝 → 解锁算 metric → 有待发项则查 DB 标记对账 → 加锁发奖入队 → 解锁 → Flush。
-// 内存漏载而 DB 已有标记：只补内存、不发奖。返回的切片恒非 nil。
+// 内存漏载而 DB 已有标记：只补内存、不发奖。成功路径返回的切片恒非 nil；出错时返回 err。
 func (s *achievementService) settle(familyID, childID int64, now int64) ([]award, error) {
 	// 先 Flush：让 COUNT/SUM 读到最近入账；Flush 出错不改变结算结果，只记日志
 	if s.flush != nil {
@@ -334,7 +334,7 @@ func (s *achievementService) settle(familyID, childID int64, now int64) ([]award
 	return awards, nil
 }
 
-// POST /api/achievements/settle：孩子结算自己，返回本次新达成的奖励（恒非 nil，无新达成时为空数组）。
+// POST /api/achievements/settle：孩子结算自己，返回本次新达成的奖励（成功时恒非 nil，无新达成时为空数组）。
 func (s *server) handleAchievementSettle(w http.ResponseWriter, r *http.Request) {
 	sess, _ := SessionFrom(r)
 	awards, err := s.achv.settle(sess.FamilyID, sess.UserID, time.Now().UnixMilli())
@@ -383,11 +383,11 @@ func (s *server) handleAchievementCreate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	// N：基础三类 1..1,000,000；收集两类 1..该物种图鉴格数
-	max := int64(1000000)
+	maxN := int64(1000000)
 	if isCollectionType(body.ConditionType) {
-		max = int64(pets.SpeciesTotal(body.RefSpecies))
+		maxN = int64(pets.SpeciesTotal(body.RefSpecies))
 	}
-	if body.ConditionValue < 1 || body.ConditionValue > max {
+	if body.ConditionValue < 1 || body.ConditionValue > maxN {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_condition_value", "数值超出允许范围")
 		return
 	}
@@ -502,11 +502,11 @@ func (s *server) handleAchievementUpdate(w http.ResponseWriter, r *http.Request)
 	}
 	if body.ConditionValue != nil {
 		// N 上限随（不可改的）条件类型而定：基础三类 1..1,000,000；收集两类 1..该物种图鉴格数
-		max := int64(1000000)
+		maxN := int64(1000000)
 		if isCollectionType(cur.ConditionType) {
-			max = int64(pets.SpeciesTotal(cur.RefSpecies))
+			maxN = int64(pets.SpeciesTotal(cur.RefSpecies))
 		}
-		if *body.ConditionValue < 1 || *body.ConditionValue > max {
+		if *body.ConditionValue < 1 || *body.ConditionValue > maxN {
 			writeErr(w, http.StatusUnprocessableEntity, "invalid_condition_value", "数值超出允许范围")
 			return
 		}

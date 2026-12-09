@@ -75,7 +75,7 @@ async function save(): Promise<void> {
             :max="maxValue"
             class="input w-28 text-base"
           />
-          <p v-if="isCollection" class="mt-1 text-xs text-base-content/50">最多 {{ maxValue }}</p>
+          <p v-if="isCollection && maxValue > 0" class="mt-1 text-xs text-base-content/50">最多 {{ maxValue }}</p>
         </div>
         <div>
           <label class="field-label" for="edit-ach-reward">奖励积分</label>

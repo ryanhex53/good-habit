@@ -39,8 +39,8 @@ func CellWeights(sp Species, ownedCount map[string]int) []int64 {
 	}
 	w := make([]int64, 0, total)
 	for _, br := range sp.Breeds {
-		for i, v := range br.Variants {
-			weight := cellTierWeights[i]
+		for _, v := range br.Variants {
+			weight := cellTierWeights[v.Rarity]
 			if owned < total && ownedCount[br.Key+"|"+v.Key] > 0 {
 				weight = 0
 			}
