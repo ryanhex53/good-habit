@@ -83,7 +83,7 @@ func summaryOf(a store.Achievement) string {
 	return ""
 }
 
-// achievementViewOf 家庭快照里的成就 → 视图（Children 本任务恒为空数组，Task 6 换真实进度）。
+// achievementViewOf 家庭快照里的成就 → 视图静态字段（每孩子进度由 viewOf 补齐）。
 func achievementViewOf(a store.Achievement) achievementView {
 	v := achievementView{
 		ID:             a.ID,
@@ -111,6 +111,93 @@ func achievementViewOf(a store.Achievement) achievementView {
 		v.RefSpeciesName = &name
 	}
 	return v
+}
+
+// metric 孩子在成就条件下的当前值：次数 / 得分查读连接池，宠物类用 pets 推导。
+func (s *achievementService) metric(a store.Achievement, childID int64, list []pets.State, now int64) (int64, error) {
+	switch a.ConditionType {
+	case "item_count":
+		var n int64
+		if err := s.dbs.Read.QueryRow(
+			"SELECT COUNT(*) FROM ledger WHERE child_id=? AND kind='earn' AND ref_reward_item_id=?", childID, a.RefRewardItemID,
+		).Scan(&n); err != nil {
+			return 0, err
+		}
+		return n, nil
+	case "total_earn_points":
+		var sum int64
+		if err := s.dbs.Read.QueryRow(
+			"SELECT COALESCE(SUM(delta),0) FROM ledger WHERE child_id=? AND kind='earn'", childID,
+		).Scan(&sum); err != nil {
+			return 0, err
+		}
+		return sum, nil
+	case "adult_pets":
+		return int64(pets.AdultCount(list, now)), nil
+	case "collection_adult":
+		return int64(pets.CollectedCount(list, a.RefSpecies, true, now)), nil
+	case "collection_adopted":
+		return int64(pets.CollectedCount(list, a.RefSpecies, false, now)), nil
+	}
+	return 0, fmt.Errorf("未知条件类型 %q", a.ConditionType)
+}
+
+// appliesTo 报告 item_count 成就的目标积分项是否适用于该孩子；积分项已不在快照（停用）时按适用。
+func (s *achievementService) appliesTo(fam *store.FamilyConfig, a store.Achievement, childID int64) bool {
+	if a.ConditionType != "item_count" {
+		return true
+	}
+	for i := range fam.Items {
+		if fam.Items[i].ID == a.RefRewardItemID {
+			return fam.Items[i].AppliesTo(childID)
+		}
+	}
+	return true
+}
+
+// viewOf 把快照里的成就转成 API 视图（含每个启用中孩子的进度）。
+// 进度：启用中的孩子各取一次 AchievementSnapshot()（加锁拷贝，可在孩子锁外调用）；
+// AchievedAt 读内存标记；Applicable=false 仅当目标积分项仍在快照且不适用该孩子且进度为 0。
+func (s *achievementService) viewOf(fam *store.FamilyConfig, a store.Achievement, now int64) (achievementView, error) {
+	v := achievementViewOf(a)
+	rows, err := s.dbs.Read.Query(
+		"SELECT id FROM users WHERE family_id=? AND role='child' AND active=1 ORDER BY id", fam.FamilyID)
+	if err != nil {
+		return v, err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return v, err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return v, err
+	}
+	children := make([]childProgress, 0, len(ids))
+	for _, childID := range ids {
+		done, list := s.store.Child(childID).AchievementSnapshot()
+		cur, err := s.metric(a, childID, list, now)
+		if err != nil {
+			return v, err
+		}
+		row := childProgress{
+			ChildID:    childID,
+			Progress:   min(cur, a.ConditionValue),
+			Applicable: s.appliesTo(fam, a, childID),
+		}
+		if at := done[a.ID]; at != 0 {
+			row.AchievedAt = &at
+		}
+		children = append(children, row)
+	}
+	v.Children = children
+	return v, nil
 }
 
 // validAchievementTitle 名称校验：trim 后 1–30 个 rune 且不含控制字符（emoji 按码点计 1）。
@@ -366,7 +453,7 @@ func (s *server) handleAchievementDelete(w http.ResponseWriter, r *http.Request)
 	s.writeAchievementView(w, r, sess.FamilyID, id)
 }
 
-// writeAchievementView 从家庭快照按 id 回读并输出视图。
+// writeAchievementView 从家庭快照按 id 回读并输出视图（含每孩子进度）。
 func (s *server) writeAchievementView(w http.ResponseWriter, r *http.Request, familyID, id int64) {
 	fc := s.deps.Store.Family(familyID)
 	if fc == nil {
@@ -375,9 +462,46 @@ func (s *server) writeAchievementView(w http.ResponseWriter, r *http.Request, fa
 	}
 	for i := range fc.Achievements {
 		if fc.Achievements[i].ID == id {
-			writeJSON(w, http.StatusOK, achievementViewOf(fc.Achievements[i]))
+			v, err := s.achv.viewOf(fc, fc.Achievements[i], time.Now().UnixMilli())
+			if err != nil {
+				writeInternal(w, r, err, "算成就进度失败")
+				return
+			}
+			writeJSON(w, http.StatusOK, v)
 			return
 		}
 	}
 	writeInternal(w, r, fmt.Errorf("成就 %d 不在家庭 %d 快照中", id, familyID), "回读成就失败")
+}
+
+// speciesMeta 图鉴物种清单行（管理页物种进度条与收集条件用）。
+type speciesMeta struct {
+	Key   string `json:"key"`
+	Name  string `json:"name"`
+	Total int    `json:"total"`
+}
+
+// GET /api/achievements：家庭全部成就（含停用）各孩子进度 + 物种图鉴清单。
+func (s *server) handleAchievementsList(w http.ResponseWriter, r *http.Request) {
+	sess, _ := SessionFrom(r)
+	fc := s.deps.Store.Family(sess.FamilyID)
+	if fc == nil {
+		writeInternal(w, r, fmt.Errorf("家庭 %d 快照未加载", sess.FamilyID), "家庭快照未加载")
+		return
+	}
+	now := time.Now().UnixMilli()
+	views := make([]achievementView, 0, len(fc.Achievements))
+	for i := range fc.Achievements {
+		v, err := s.achv.viewOf(fc, fc.Achievements[i], now)
+		if err != nil {
+			writeInternal(w, r, err, "算成就进度失败")
+			return
+		}
+		views = append(views, v)
+	}
+	species := make([]speciesMeta, 0, len(pets.Catalog()))
+	for _, sp := range pets.Catalog() {
+		species = append(species, speciesMeta{Key: sp.Key, Name: sp.Name, Total: pets.SpeciesTotal(sp.Key)})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"achievements": views, "species": species})
 }

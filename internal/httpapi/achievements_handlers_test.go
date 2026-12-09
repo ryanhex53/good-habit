@@ -183,3 +183,87 @@ func TestAchievementValidation(t *testing.T) {
 		t.Errorf("校验失败后快照成就数 = %d, want 1", len(fc.Achievements))
 	}
 }
+
+type achList struct {
+	Achievements []achOne `json:"achievements"`
+	Species      []struct {
+		Key   string `json:"key"`
+		Name  string `json:"name"`
+		Total int    `json:"total"`
+	} `json:"species"`
+}
+
+func listAchievements(t *testing.T, h http.Handler, pc *http.Cookie) achList {
+	t.Helper()
+	rr := doJSON(h, "GET", "/api/achievements", nil, pc)
+	if rr.Code != 200 {
+		t.Fatalf("列表 = %d %s", rr.Code, rr.Body.String())
+	}
+	var l achList
+	unmarshalTo(t, rr, &l)
+	return l
+}
+
+func TestAchievementListProgress(t *testing.T) {
+	deps, svc := newPetDeps(t)
+	h := New(deps)
+	p := regParent(t, svc, "achlist")
+	pc := parentCookie(p.Token)
+	jia := mkChild(t, h, pc, "achlistjia", "甲")
+	yi := mkChild(t, h, pc, "achlistyi", "乙")
+	onlyA := mkScopedItem(t, h, pc, "只给甲", 3, jia.ID)
+	ach := mkAchievement(t, h, pc, map[string]any{
+		"title": "只给甲的成就", "conditionType": "item_count",
+		"conditionValue": 5, "refRewardItemId": onlyA.ID, "rewardPoints": 10,
+	})
+	for i := 0; i < 2; i++ {
+		doJSON(h, "POST", "/api/earnings", map[string]any{"childId": jia.ID, "rewardItemId": onlyA.ID}, pc)
+	}
+
+	byChild := func(children []achChild, id int64) achChild {
+		t.Helper()
+		for _, c := range children {
+			if c.ChildID == id {
+				return c
+			}
+		}
+		t.Fatalf("进度里没有孩子 %d: %+v", id, children)
+		return achChild{}
+	}
+	l := listAchievements(t, h, pc)
+	if len(l.Achievements) != 1 || l.Achievements[0].ID != ach.ID {
+		t.Fatalf("列表不符: %+v", l.Achievements)
+	}
+	got := l.Achievements[0]
+	if len(got.Children) != 2 {
+		t.Fatalf("应有两个孩子的进度: %+v", got.Children)
+	}
+	if a := byChild(got.Children, jia.ID); a.Progress != 2 || !a.Applicable || a.AchievedAt != nil {
+		t.Errorf("甲的进度 = %+v, want 2 适用 未达成", a)
+	}
+	if b := byChild(got.Children, yi.ID); b.Progress != 0 || b.Applicable {
+		t.Errorf("乙的进度 = %+v, want 0 不适用", b)
+	}
+	wantSpecies := []struct {
+		Key   string
+		Name  string
+		Total int
+	}{{"chicken", "小鸡", 3}, {"duck", "小鸭", 3}, {"cat", "小猫", 15}, {"dog", "小狗", 15}}
+	if len(l.Species) != len(wantSpecies) {
+		t.Fatalf("species = %+v", l.Species)
+	}
+	for i, w := range wantSpecies {
+		if l.Species[i].Key != w.Key || l.Species[i].Name != w.Name || l.Species[i].Total != w.Total {
+			t.Errorf("species[%d] = %+v, want %+v", i, l.Species[i], w)
+		}
+	}
+
+	// 目标积分项被软删：列表照常带出标题与摘要，不报错（Review Focus 1）
+	doJSON(h, "DELETE", apiPath("reward-items", onlyA.ID), nil, pc)
+	l = listAchievements(t, h, pc)
+	got = l.Achievements[0]
+	if got.RefRewardItemTitle == nil || *got.RefRewardItemTitle != "只给甲" ||
+		got.Summary != "累计获得「只给甲」5 次" || len(got.Children) != 2 {
+		t.Errorf("积分项软删后列表项不符: %+v", got)
+	}
+}
