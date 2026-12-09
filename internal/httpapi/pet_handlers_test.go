@@ -623,3 +623,52 @@ func TestPetConfigOverviewLedger(t *testing.T) {
 
 	assertLedgerChain(t, deps.DBs, c1.ID)
 }
+
+// TestAdoptNoDuplicateUntilComplete：图鉴没集齐前，领养只出该孩子还没有的「品种·毛色」格；
+// 两个物种都集齐后再领养仍成功。
+func TestAdoptNoDuplicateUntilComplete(t *testing.T) {
+	deps, svc := newPetDeps(t)
+	h := New(deps)
+	p := regParent(t, svc, "adoptdup")
+	pc := parentCookie(p.Token)
+	child := mkChild(t, h, pc, "adoptdupkid", "娃")
+	doJSON(h, "POST", "/api/adjustments", map[string]any{"childId": child.ID, "delta": 700, "note": "启动"}, pc)
+	if err := deps.Store.LoadAll(deps.DBs); err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+	kc := loginAs(t, h, "adoptdupkid", "password8")
+
+	adopt := func(species string) petViewT {
+		rr := doJSON(h, "POST", "/api/pet/adopt", map[string]any{"species": species, "name": "小白"}, kc)
+		if rr.Code != 200 {
+			t.Fatalf("adopt %s = %d %s", species, rr.Code, rr.Body.String())
+		}
+		var a petActT
+		unmarshalTo(t, rr, &a)
+		return a.Pet
+	}
+	seen := map[string]bool{}
+	for i := 0; i < 3; i++ {
+		v := adopt("chicken")
+		k := "chicken|" + v.Variant
+		if seen[k] {
+			t.Fatalf("第 %d 只小鸡重复了格子 %s", i+1, k)
+		}
+		seen[k] = true
+	}
+	for i := 0; i < 15; i++ {
+		v := adopt("cat")
+		k := "cat|" + v.Breed + "|" + v.Variant
+		if seen[k] {
+			t.Fatalf("第 %d 只小猫重复了格子 %s", i+1, k)
+		}
+		seen[k] = true
+	}
+	if len(seen) != 18 {
+		t.Errorf("集齐的格子数 = %d, want 18", len(seen))
+	}
+	// 两个物种都集齐后：再领养仍成功（允许重复）
+	if v := adopt("chicken"); v.Species != "chicken" {
+		t.Errorf("集齐后再领养 = %+v", v)
+	}
+}

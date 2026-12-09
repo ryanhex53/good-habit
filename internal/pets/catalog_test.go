@@ -100,37 +100,7 @@ func TestPersonalityProfiles(t *testing.T) {
 	}
 }
 
-func TestDrawDistribution(t *testing.T) {
-	br, ok := BreedByKey("dog", "shiba")
-	if !ok {
-		t.Fatal("柴犬不存在")
-	}
-	counts := map[string]int{}
-	for i := 0; i < 10_000; i++ {
-		counts[DrawVariant(br).Key]++
-	}
-	if counts["ultra"] < 350 || counts["ultra"] > 650 {
-		t.Fatalf("ultra = %d, 期望 [350, 650]", counts["ultra"])
-	}
-	if counts["rare"] < 2000 || counts["rare"] > 3000 {
-		t.Fatalf("rare = %d, 期望 [2000, 3000]", counts["rare"])
-	}
-	if counts["common"] < 6350 || counts["common"] > 7650 {
-		t.Fatalf("common = %d, 期望 [6350, 7650]", counts["common"])
-	}
-
-	cat, ok := SpeciesByKey("cat")
-	if !ok {
-		t.Fatal("小猫不存在")
-	}
-	seenBreeds := map[string]bool{}
-	for i := 0; i < 300; i++ {
-		seenBreeds[DrawBreed(cat).Key] = true
-	}
-	if len(seenBreeds) != len(cat.Breeds) {
-		t.Fatalf("300 次抽猫品种只出现 %d 种, 期望 %d", len(seenBreeds), len(cat.Breeds))
-	}
-
+func TestDrawPersonalitySeesAll(t *testing.T) {
 	seenP := map[string]bool{}
 	for i := 0; i < 300; i++ {
 		seenP[DrawPersonality().Key] = true

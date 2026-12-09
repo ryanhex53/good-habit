@@ -264,32 +264,6 @@ func randIndex(n int) int {
 	return int(i.Int64())
 }
 
-// DrawBreed 等概率抽品种；单品种物种（鸡鸭）直接返回。
-func DrawBreed(sp Species) Breed {
-	if len(sp.Breeds) == 1 {
-		return sp.Breeds[0]
-	}
-	return sp.Breeds[randIndex(len(sp.Breeds))]
-}
-
-// DrawVariant 按权重 70/25/5 抽毛色：roll<70 落 common，<95 落 rare，否则 ultra。
-func DrawVariant(br Breed) Variant {
-	roll := randIndex(100)
-	key := "common"
-	switch {
-	case roll >= 95:
-		key = "ultra"
-	case roll >= 70:
-		key = "rare"
-	}
-	for _, v := range br.Variants {
-		if v.Key == key {
-			return v
-		}
-	}
-	return Variant{}
-}
-
 // DrawPersonality 等概率抽性格。
 func DrawPersonality() Personality {
 	return personalities[randIndex(len(personalities))]

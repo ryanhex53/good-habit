@@ -133,7 +133,7 @@ func (ps *petService) Get(familyID, childID int64) ([]petView, int64, petPrices,
 }
 
 // Adopt 领养（无数量上限）：限流 → 物种 → 名字 → 加锁 → 家庭快照在 → 余额够 →
-// 抽品种/毛色/性格建档、追加到 Pets、扣费入队；ua 是孩子设备 UA（账单行记录）。
+// 保底抽图鉴格、追加到 Pets、扣费入队；ua 是孩子设备 UA（账单行记录）。
 func (ps *petService) Adopt(familyID, childID int64, species, name, ua string) (petView, int64, int64, *APIError) {
 	if !ps.limiter.Allow(strconv.FormatInt(childID, 10)) {
 		return petView{}, 0, 0, &APIError{Status: http.StatusTooManyRequests, Code: "rate_limited", Msg: "动作太频繁啦，歇一口气"}
@@ -160,8 +160,10 @@ func (ps *petService) Adopt(familyID, childID int64, species, name, ua string) (
 	}
 
 	now := time.Now().UnixMilli()
-	br := pets.DrawBreed(sp)
-	va := pets.DrawVariant(br)
+	br, va, ok := pets.DrawCell(sp, pets.CellWeights(sp, pets.CellCounts(sp, c.Pets)))
+	if !ok {
+		return petView{}, 0, 0, &APIError{Status: http.StatusInternalServerError, Code: "internal", Msg: "抽取图鉴格失败"}
+	}
 	pa := pets.DrawPersonality()
 	uuid := ledger.NewUUID()
 	st := pets.NewState(uuid, sp.Key, br.Key, va.Key, pa.Key, clean, now)
