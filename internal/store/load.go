@@ -13,10 +13,14 @@ import (
 // LoadAll 启动时从 DB 重建全部内存态（设计文档 §6.7）：
 //  1. active 孩子余额：users.balance 与账单 SUM 对账，不一致以账单为准（WithTx 修复 + 警告日志）；
 //  2. 未过期会话（联 users 过滤已停用账号）；
-//  3. 逐家庭配置快照（active 积分项/奖品按 sort + 定价）；
-//  4. 全部宠物挂到孩子账户（ChildAcct.Pets）。
+//  3. 逐家庭配置快照（active 积分项/奖品按 sort + 定价；全部成就按 id 升序）；
+//  4. 全部宠物挂到孩子账户（ChildAcct.Pets）；
+//  5. 全部达成标记挂到孩子账户（ChildAcct.Achievements）。
 func (s *Store) LoadAll(dbs *db.DBs) error {
 	if err := s.loadChildren(dbs); err != nil {
+		return err
+	}
+	if err := s.loadAchievements(dbs); err != nil {
 		return err
 	}
 	if err := s.loadPets(dbs); err != nil {
@@ -150,6 +154,72 @@ func (s *Store) loadChildren(dbs *db.DBs) error {
 			c.mu.Unlock()
 		}
 	}
+	return nil
+}
+
+// loadAchievements 启动时把全部达成标记挂到已存在的孩子账户（先查全量、再逐账户加锁挂载）；
+// 没有标记行的孩子也赋空 map（非 nil）。
+func (s *Store) loadAchievements(dbs *db.DBs) error {
+	rows, err := dbs.Read.Query("SELECT child_id, achievement_id, achieved_at FROM achievement_state")
+	if err != nil {
+		return fmt.Errorf("查达成标记: %w", err)
+	}
+	grouped := map[int64]map[int64]int64{}
+	for rows.Next() {
+		var childID, achID, at int64
+		if err := rows.Scan(&childID, &achID, &at); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan 达成标记: %w", err)
+		}
+		if grouped[childID] == nil {
+			grouped[childID] = map[int64]int64{}
+		}
+		grouped[childID][achID] = at
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("遍历达成标记: %w", err)
+	}
+	s.children.Range(func(k, v any) bool {
+		cid := k.(int64)
+		c := v.(*ChildAcct)
+		m := grouped[cid]
+		if m == nil {
+			m = map[int64]int64{}
+		}
+		c.mu.Lock()
+		c.Achievements = m
+		c.mu.Unlock()
+		return true
+	})
+	return nil
+}
+
+// LoadAchievements 从 DB 重建单个孩子的达成标记。
+// 恢复启用后调用；自己加孩子锁，不得在持锁状态下调用。
+func (s *Store) LoadAchievements(dbs *db.DBs, childID int64) error {
+	rows, err := dbs.Read.Query(
+		"SELECT achievement_id, achieved_at FROM achievement_state WHERE child_id=?", childID)
+	if err != nil {
+		return fmt.Errorf("查孩子 %d 达成标记: %w", childID, err)
+	}
+	done := map[int64]int64{}
+	for rows.Next() {
+		var achID, at int64
+		if err := rows.Scan(&achID, &at); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan 孩子 %d 达成标记: %w", childID, err)
+		}
+		done[achID] = at
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("遍历孩子 %d 达成标记: %w", childID, err)
+	}
+	c := s.Child(childID)
+	c.mu.Lock()
+	c.Achievements = done
+	c.mu.Unlock()
 	return nil
 }
 
@@ -300,6 +370,28 @@ func (s *Store) loadFamily(dbs *db.DBs, familyID int64) error {
 			return fmt.Errorf("scan 奖品: %w", err)
 		}
 		fc.Prizes = append(fc.Prizes, p)
+	}
+	rows.Close()
+
+	// 成就快照：全部成就（含停用）按 id 升序；LEFT JOIN 带出积分项标题（软删后仍有标题）。
+	rows, err = dbs.Read.Query(
+		`SELECT a.id, a.title, a.condition_type, a.condition_value, COALESCE(a.ref_reward_item_id, 0),
+	        COALESCE(ri.title, ''), COALESCE(a.ref_species, ''), a.reward_points, a.active
+	   FROM achievements a LEFT JOIN reward_items ri ON ri.id = a.ref_reward_item_id
+	  WHERE a.family_id = ? ORDER BY a.id`, familyID)
+	if err != nil {
+		return fmt.Errorf("查家庭 %d 成就: %w", familyID, err)
+	}
+	for rows.Next() {
+		var a Achievement
+		var active int64
+		if err := rows.Scan(&a.ID, &a.Title, &a.ConditionType, &a.ConditionValue, &a.RefRewardItemID,
+			&a.RefRewardItemTitle, &a.RefSpecies, &a.RewardPoints, &active); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan 成就: %w", err)
+		}
+		a.Active = active == 1
+		fc.Achievements = append(fc.Achievements, a)
 	}
 	rows.Close()
 

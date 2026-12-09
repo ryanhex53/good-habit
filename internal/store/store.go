@@ -38,13 +38,28 @@ type Prize struct {
 	Emoji string
 }
 
+// Achievement 是内存快照里的成就（含停用，供管理列表展示）。
+// RefRewardItemTitle 来自 LEFT JOIN reward_items——积分项软删后仍带出原标题。
+type Achievement struct {
+	ID                 int64
+	Title              string
+	ConditionType      string
+	ConditionValue     int64
+	RefRewardItemID    int64
+	RefRewardItemTitle string
+	RefSpecies         string
+	RewardPoints       int64
+	Active             bool
+}
+
 // FamilyConfig 是一个家庭的完整热配置副本：读无锁、写整体替换。
 type FamilyConfig struct {
-	FamilyID   int64
-	Items      []RewardItem
-	Prizes     []Prize
-	SingleCost int64
-	DoubleCost int64
+	FamilyID     int64
+	Items        []RewardItem
+	Prizes       []Prize
+	Achievements []Achievement // 本家庭全部成就（含停用），按 id 升序
+	SingleCost   int64
+	DoubleCost   int64
 	// 宠物定价（家长可调，各 1–999）
 	PetAdoptCost, PetFeedCost, PetBathCost, PetTreatCost int64
 }
@@ -64,11 +79,12 @@ type Session struct {
 // 的"检查+变更+入队"必须在 mu 内原子完成（由 httpapi 层遵守）。
 type ChildAcct struct {
 	mu              sync.Mutex
-	Balance         int64       // 内存权威余额，可能领先 DB 一个提交窗口
-	PendingUUID     string      // 双抽待选局（至多一局；空 = 无）
-	PendingDeadline int64       // 48h 超时（Unix 毫秒）
-	Unfulfilled     int64        // 已中奖待发放数（家长总览用）
-	Pets            []pets.State // 孩子的全部宠物（按领养顺序）；在 mu 内读写
+	Balance         int64           // 内存权威余额，可能领先 DB 一个提交窗口
+	PendingUUID     string          // 双抽待选局（至多一局；空 = 无）
+	PendingDeadline int64           // 48h 超时（Unix 毫秒）
+	Unfulfilled     int64           // 已中奖待发放数（家长总览用）
+	Pets            []pets.State    // 孩子的全部宠物（按领养顺序）；在 mu 内读写
+	Achievements    map[int64]int64 // 成就ID → 达成时间（Unix 毫秒）；nil / 0 = 未达成；在 mu 内读写
 }
 
 // Lock 拿到孩子互斥锁；热路径写余额/待选态的唯一入口。
@@ -89,6 +105,20 @@ func (c *ChildAcct) Stats() (balance int64, pendingUUID string, unfulfilled int6
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.Balance, c.PendingUUID, c.Unfulfilled
+}
+
+// AchievementSnapshot 加锁拷贝达成标记与宠物列表（结算 / 进度计算的只读输入）。
+// 返回的 map 恒非 nil；调用方不得持孩子锁后调用。
+func (c *ChildAcct) AchievementSnapshot() (map[int64]int64, []pets.State) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	done := make(map[int64]int64, len(c.Achievements))
+	for id, at := range c.Achievements {
+		done[id] = at
+	}
+	petsList := make([]pets.State, len(c.Pets))
+	copy(petsList, c.Pets)
+	return done, petsList
 }
 
 // Store 聚合全部内存热状态。

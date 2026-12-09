@@ -398,3 +398,85 @@ func TestLoadPetsHydrate(t *testing.T) {
 		t.Errorf("Pet[0] 数值 = %d/%d/%d, want 90/85/2", list[0].Satiety, list[0].Cleanliness, list[0].Growth)
 	}
 }
+
+// insAchievement 插一个成就（adult_pets / N=3 / 奖励 20），返回 id。
+func insAchievement(t *testing.T, dbs *db.DBs, fam int64, title string, active int64) int64 {
+	t.Helper()
+	var id int64
+	err := dbs.WithTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			"INSERT INTO achievements (family_id, title, condition_type, condition_value, reward_points, active, created_at) VALUES (?,?,?,?,?,?,?)",
+			fam, title, "adult_pets", 3, 20, active, time.Now().UnixMilli())
+		if err != nil {
+			return err
+		}
+		id, err = res.LastInsertId()
+		return err
+	})
+	if err != nil {
+		t.Fatalf("insAchievement %s: %v", title, err)
+	}
+	return id
+}
+
+func TestLoadAllAchievements(t *testing.T) {
+	dbs := newDB(t)
+	fam, child, child2 := seedPetFam(t, dbs)
+	on := insAchievement(t, dbs, fam, "养大第一只", 1)
+	insAchievement(t, dbs, fam, "已停用的成就", 0)
+	doneAt := time.Now().UnixMilli()
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO achievement_state (achievement_id, child_id, achieved_at) VALUES (?,?,?)", on, child, doneAt)
+		return err
+	}); err != nil {
+		t.Fatalf("铺达成标记: %v", err)
+	}
+
+	s := New()
+	if err := s.LoadAll(dbs); err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+	fc := s.Family(fam)
+	if fc == nil || len(fc.Achievements) != 2 {
+		t.Fatalf("家庭成就快照 = %+v, want 2 个（含停用）", fc)
+	}
+	a := fc.Achievements[0]
+	if a.ID != on || a.Title != "养大第一只" || a.ConditionType != "adult_pets" ||
+		a.ConditionValue != 3 || a.RewardPoints != 20 || !a.Active {
+		t.Errorf("成就快照不符: %+v", a)
+	}
+	if fc.Achievements[1].Active {
+		t.Errorf("停用成就应为 Active=false: %+v", fc.Achievements[1])
+	}
+	done, _ := s.Child(child).AchievementSnapshot()
+	if len(done) != 1 || done[on] != doneAt {
+		t.Errorf("child 达成标记 = %v, want {%d: %d}", done, on, doneAt)
+	}
+	done2, _ := s.Child(child2).AchievementSnapshot()
+	if done2 == nil || len(done2) != 0 {
+		t.Errorf("child2 不应有达成标记（且 map 非 nil）: %v", done2)
+	}
+}
+
+func TestLoadAchievementsHydrate(t *testing.T) {
+	dbs := newDB(t)
+	fam, child, _ := seedPetFam(t, dbs)
+	on := insAchievement(t, dbs, fam, "养大第一只", 1)
+	s := New()
+	if err := s.LoadAll(dbs); err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO achievement_state (achievement_id, child_id, achieved_at) VALUES (?,?,?)", on, child, int64(123))
+		return err
+	}); err != nil {
+		t.Fatalf("铺达成标记: %v", err)
+	}
+	if err := s.LoadAchievements(dbs, child); err != nil {
+		t.Fatalf("LoadAchievements: %v", err)
+	}
+	done, _ := s.Child(child).AchievementSnapshot()
+	if len(done) != 1 || done[on] != 123 {
+		t.Errorf("LoadAchievements 后标记 = %v, want {%d: 123}", done, on)
+	}
+}
