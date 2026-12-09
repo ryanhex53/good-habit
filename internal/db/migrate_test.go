@@ -15,7 +15,7 @@ func TestMigrateFresh(t *testing.T) {
 	}
 	for _, table := range []string{
 		"families", "users", "reward_items", "reward_item_children", "prizes",
-		"draws", "pets", "ledger", "sessions", "schema_migrations",
+		"draws", "pets", "achievements", "achievement_state", "ledger", "sessions", "schema_migrations",
 	} {
 		var name string
 		err := dbs.Read.QueryRow(
@@ -39,8 +39,8 @@ func TestMigrateIdempotent(t *testing.T) {
 	if err := dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil {
 		t.Fatalf("查 schema_migrations: %v", err)
 	}
-	if n != 4 {
-		t.Errorf("schema_migrations 行数 = %d, want 4", n)
+	if n != 5 {
+		t.Errorf("schema_migrations 行数 = %d, want 5", n)
 	}
 }
 
@@ -59,8 +59,8 @@ func TestMigrateFromV1(t *testing.T) {
 	}
 	var n int64
 	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 4 {
-		t.Errorf("schema_migrations 行数 = %d, want 4", n)
+	if n != 5 {
+		t.Errorf("schema_migrations 行数 = %d, want 5", n)
 	}
 	var name string
 	if err := dbs.Read.QueryRow(
@@ -112,8 +112,8 @@ func TestMigrateFromV2AddsUserAgent(t *testing.T) {
 	}
 	var n int64
 	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 4 {
-		t.Errorf("schema_migrations 行数 = %d, want 4", n)
+	if n != 5 {
+		t.Errorf("schema_migrations 行数 = %d, want 5", n)
 	}
 	var typ string
 	var notnull int
@@ -192,8 +192,8 @@ func TestMigrateFromV3PreservesLedger(t *testing.T) {
 	if err := dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil {
 		t.Fatalf("查 schema_migrations: %v", err)
 	}
-	if n != 4 {
-		t.Errorf("schema_migrations 行数 = %d, want 4", n)
+	if n != 5 {
+		t.Errorf("schema_migrations 行数 = %d, want 5", n)
 	}
 
 	// 旧行逐列核对：迁移只重建表，不改写历史
@@ -265,6 +265,82 @@ func TestMigrateFromV3PreservesLedger(t *testing.T) {
 	})
 	if err == nil {
 		t.Errorf("kind='bogus' 应被 CHECK 拒绝")
+	}
+}
+
+// TestMigrateFromV4PreservesLedger：线上库停在 0004 时，重建 ledger 不得丢行——
+// 旧行逐列原样（含 pet_action / user_agent）、ref_achievement_id 为 NULL、自增 id 续接。
+func TestMigrateFromV4PreservesLedger(t *testing.T) {
+	dbs := open(t)
+	old := fstest.MapFS{}
+	for _, name := range []string{
+		"0001_init.sql", "0002_reward_item_children.sql", "0003_ledger_user_agent.sql", "0004_pets.sql",
+	} {
+		b, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatalf("读 %s: %v", name, err)
+		}
+		old[name] = &fstest.MapFile{Data: b}
+	}
+	if err := dbs.Migrate(old); err != nil {
+		t.Fatalf("迁到 0004: %v", err)
+	}
+	now := int64(1730000000000)
+	var fid, cid int64
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO families (name, created_at) VALUES ('老家', ?)`, now)
+		if err != nil {
+			return err
+		}
+		fid, _ = res.LastInsertId()
+		res, err = tx.Exec(`INSERT INTO users (family_id, role, username, password_hash, display_name, created_at)
+			VALUES (?, 'child', 'oldkid', 'x', '老娃', ?)`, fid, now)
+		if err != nil {
+			return err
+		}
+		cid, _ = res.LastInsertId()
+		_, err = tx.Exec(`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, pet_action, note, user_agent, created_at)
+			VALUES ('old-1', ?, ?, -3, 7, 'pet', 'feed', '小白', 'ua-x', ?)`, fid, cid, now)
+		return err
+	}); err != nil {
+		t.Fatalf("铺旧行: %v", err)
+	}
+
+	if err := dbs.Migrate(migrations.FS); err != nil {
+		t.Fatalf("升级到 0005: %v", err)
+	}
+	var n int64
+	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
+	if n != 5 {
+		t.Errorf("schema_migrations 行数 = %d, want 5", n)
+	}
+	var uuid, kind, petAct, note, ua string
+	var refAch sql.NullInt64
+	var delta, bal int64
+	err := dbs.Read.QueryRow(`SELECT uuid, kind, delta, balance_after, pet_action, note, user_agent, ref_achievement_id
+		FROM ledger WHERE uuid = 'old-1'`).
+		Scan(&uuid, &kind, &delta, &bal, &petAct, &note, &ua, &refAch)
+	if err != nil {
+		t.Fatalf("读旧行: %v", err)
+	}
+	if uuid != "old-1" || kind != "pet" || delta != -3 || bal != 7 || petAct != "feed" ||
+		note != "小白" || ua != "ua-x" || refAch.Valid {
+		t.Errorf("旧行被改写: %s %s %d %d %s %q %q ref=%v", uuid, kind, delta, bal, petAct, note, ua, refAch)
+	}
+	var newID int64
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, ref_achievement_id, note, created_at)
+			VALUES ('new-1', ?, ?, 20, 27, 'achievement', 999, '达成成就「老娃」', ?)`, fid, cid, now)
+		if err != nil {
+			return err
+		}
+		newID, err = res.LastInsertId()
+		return err
+	}); err != nil {
+		t.Fatalf("插入 kind='achievement' 行: %v", err)
+	}
+	if newID != 2 {
+		t.Errorf("新行 id = %d, want 2（自增应从旧行最大值续接）", newID)
 	}
 }
 
