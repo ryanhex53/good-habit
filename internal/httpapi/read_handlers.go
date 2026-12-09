@@ -194,14 +194,27 @@ type ledgerRow struct {
 	Device       string `json:"device"`    // 由 user_agent 解析出的短设备标签；原始 UA 不出 API
 }
 
+// 账单 kind 白名单：?kind= 只允许这些值，其余 422。
+var ledgerKinds = map[string]bool{"earn": true, "draw": true, "adjust": true, "pet": true, "achievement": true}
+
 // GET /api/ledger：积分账单（child 自动限定自己；parent 可 ?childId= 查全家）。
 // 游标分页：?before=<id>&limit=30（≤100），nextBefore 为下一页游标（尾页 null）。
-// 行可能滞后一个组提交窗口（≤15ms 量级），设计文档 §4.9 已声明。
+// 可选 ?kind=<earn|draw|adjust|pet|achievement> 只看某一类；行可能滞后一个组提交窗口
+// （≤15ms 量级），设计文档 §4.9 已声明。
 func (s *server) handleLedger(w http.ResponseWriter, r *http.Request) {
 	sess, ok := SessionFrom(r)
 	if !ok {
 		writeErr(w, http.StatusUnauthorized, "unauthenticated", "请先登录")
 		return
+	}
+
+	kind := ""
+	if q := r.URL.Query().Get("kind"); q != "" {
+		if !ledgerKinds[q] {
+			writeErr(w, http.StatusUnprocessableEntity, "invalid_input", "kind 不合法")
+			return
+		}
+		kind = q
 	}
 
 	childID := int64(0)
@@ -247,9 +260,9 @@ func (s *server) handleLedger(w http.ResponseWriter, r *http.Request) {
 	                                         WHEN d.picked=1    THEN d.prize1_id
 	                                         ELSE d.prize0_id END
 	LEFT JOIN users u         ON u.id = l.child_id
-	WHERE l.family_id = ? AND (? = 0 OR l.child_id = ?) AND (? = 0 OR l.id < ?)
+	WHERE l.family_id = ? AND (? = 0 OR l.child_id = ?) AND (? = 0 OR l.id < ?) AND (? = '' OR l.kind = ?)
 	ORDER BY l.id DESC LIMIT ?`
-	rows, err := s.deps.DBs.Read.Query(q, sess.FamilyID, childID, childID, before, before, limit+1)
+	rows, err := s.deps.DBs.Read.Query(q, sess.FamilyID, childID, childID, before, before, kind, kind, limit+1)
 	if err != nil {
 		writeInternal(w, r, err, "查账单失败")
 		return

@@ -336,3 +336,47 @@ func TestGuideScopedByChild(t *testing.T) {
 		t.Errorf("乙的指南 = %v, want %v", got, want)
 	}
 }
+
+func TestLedgerKindFilter(t *testing.T) {
+	deps, w, h, s := drawSetup(t, "kindf1") // 孩子 1 笔 earn（100）
+	doJSON(h, "POST", "/api/draws", map[string]any{"mode": "single"}, s.Child)
+	doJSON(h, "POST", "/api/adjustments", map[string]any{"childId": s.ChildID, "delta": -20, "note": "测试"}, s.Parent)
+	now := int64(1730000000000)
+	if err := deps.DBs.WithTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, ref_achievement_id, note, created_at)
+			VALUES ('ach-row', ?, ?, 20, 100, 'achievement', 999, '达成成就「测试」', ?)`, s.FamilyID, s.ChildID, now)
+		return err
+	}); err != nil {
+		t.Fatalf("铺成就行: %v", err)
+	}
+	if err := w.w.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+
+	get := func(url string, cookie *http.Cookie) []ledgerRowT {
+		rr := doJSON(h, "GET", url, nil, cookie)
+		var page struct {
+			Rows []ledgerRowT `json:"rows"`
+		}
+		unmarshalTo(t, rr, &page)
+		return page.Rows
+	}
+	rows := get("/api/ledger?kind=achievement", s.Child)
+	if len(rows) != 1 || rows[0].Kind != "achievement" || rows[0].Delta != 20 ||
+		rows[0].Note != "达成成就「测试」" || rows[0].Device != "" {
+		t.Errorf("kind=achievement = %+v", rows)
+	}
+	if rows = get("/api/ledger?kind=draw", s.Child); len(rows) != 1 || rows[0].Kind != "draw" {
+		t.Errorf("kind=draw = %+v", rows)
+	}
+	if rows = get(fmt.Sprintf("/api/ledger?kind=earn&childId=%d", s.ChildID), s.Parent); len(rows) != 1 || rows[0].Kind != "earn" {
+		t.Errorf("家长 kind=earn = %+v", rows)
+	}
+	if rows = get("/api/ledger", s.Child); len(rows) != 4 {
+		t.Errorf("不带 kind 应返回全部: %d 行", len(rows))
+	}
+	rr := doJSON(h, "GET", "/api/ledger?kind=bogus", nil, s.Child)
+	if rr.Code != 422 || errCode(t, rr) != "invalid_input" {
+		t.Errorf("非法 kind = %d %s, want 422 invalid_input", rr.Code, rr.Body.String())
+	}
+}
