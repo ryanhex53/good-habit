@@ -166,7 +166,7 @@
 
 - `store.FamilyConfig` 增加 `Achievements []store.Achievement`（ID、Title、ConditionType、ConditionValue、RefRewardItemID、RefSpecies、RewardPoints、Active）。加载方式照 `loadFamily`（load.go:243-308）；与积分项不同，**停用项也载入**（管理页要显示），判定时过滤 active。家长 CRUD 后由 `reloadFamily` 整体换新快照，与积分项同路。
 - `store.ChildAcct` 增加 `Achievements map[int64]int64`（成就ID → 达成时间 Unix ms；缺省/0 = 未达成）。**读写都必须持孩子锁**（与 Balance / Pets 同纪律，store.go:63-72）——它是 Go map，无锁并发读写会直接崩进程。启动时在 `LoadAll` 里加一步 `loadAchievements`：照 loadPets（load.go:157-188）"先查全量、再逐账户加锁挂载"的方式，排在 loadChildren 之后；查询失败则启动失败（与其它加载一致）。
-- 内存标记是权威热状态；DB `achievement_state` 是持久权威。两条水合路径都要覆盖：① 启动 `loadAchievements`；② 停用孩子再恢复启用时的 `hydrateChild`（children_handlers.go:224-257）——必须一并重载标记，否则"达成 → 停用 → 重启 → 恢复"会重复发奖（重启时 loadChildren 只载启用中的孩子，load.go:59）。达成状态随停用/恢复**永久保留**（与宠物的处理一致，children_handlers.go:174-188,201-205）。hydrateChild 里标记加载失败只记日志、不阻塞恢复（与它其它步骤一致）；漏掉的标记由 6.4 的发奖前 DB 对账在下次结算时补回。
+- 内存标记是权威热状态；DB `achievement_state` 是持久权威。两条水合路径都要覆盖：① 启动 `loadAchievements`；② 停用孩子再恢复启用时的 `hydrateChild`（children_handlers.go:224-257）——必须一并重载标记，否则"达成 → 停用 → 重启 → 恢复"会重复发奖（重启时 loadChildren 只载启用中的孩子，load.go:59）。达成状态随停用/恢复**永久保留**（与宠物的处理一致，children_handlers.go:174-188,201-205）。hydrateChild 里标记加载失败只记日志、不阻塞恢复（与它其它步骤一致）；漏掉的标记由 6.4 的发奖前 DB 对账在下次结算时补回。已声明的边界：hydrateChild 的标记加载若失败（只记日志），而此后该孩子的条件又不再满足（例如 N 被调高），发奖前的 DB 对账就没有触发点，管理页会一直显示未达成，直到下次重启水合。
 
 ### 6.2 迁移 `migrations/0005_achievements.sql`
 
