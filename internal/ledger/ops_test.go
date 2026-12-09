@@ -482,3 +482,65 @@ func TestPetOps(t *testing.T) {
 		t.Errorf("ghost 后 users.balance = %d, want 不变 37", userBal)
 	}
 }
+
+func TestAchievementOpApplies(t *testing.T) {
+	dbs := newDB(t)
+	f := seed(t, dbs)
+	now := int64(1730000006000)
+	var achID int64
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(
+			"INSERT INTO achievements (family_id, title, condition_type, condition_value, reward_points, created_at) VALUES (?,?,?,?,?,?)",
+			f.familyID, "托管小达人", "item_count", 10, 20, now)
+		if err != nil {
+			return err
+		}
+		achID, err = res.LastInsertId()
+		return err
+	}); err != nil {
+		t.Fatalf("建成就: %v", err)
+	}
+
+	op := AchievementOp{
+		UUID: "u-ach-1", FamilyID: f.familyID, ChildID: f.childID, AchievementID: achID,
+		Delta: 20, BalanceAfter: 20, Note: "达成成就「托管小达人」", CreatedAt: now,
+	}
+	if err := dbs.WithTx(op.Apply); err != nil {
+		t.Fatalf("AchievementOp.Apply: %v", err)
+	}
+	var achievedAt int64
+	if err := dbs.Read.QueryRow(
+		"SELECT achieved_at FROM achievement_state WHERE achievement_id=? AND child_id=?", achID, f.childID).
+		Scan(&achievedAt); err != nil || achievedAt != now {
+		t.Errorf("achievement_state 行 = %d err=%v, want achieved_at %d", achievedAt, err, now)
+	}
+	var kind, note, ua string
+	var delta, bal, refAch int64
+	if err := dbs.Read.QueryRow(
+		`SELECT kind, delta, balance_after, ref_achievement_id, note, user_agent FROM ledger WHERE uuid='u-ach-1'`).
+		Scan(&kind, &delta, &bal, &refAch, &note, &ua); err != nil {
+		t.Fatalf("查 ledger: %v", err)
+	}
+	if kind != "achievement" || delta != 20 || bal != 20 || refAch != achID ||
+		note != "达成成就「托管小达人」" || ua != "" {
+		t.Errorf("ledger 行不符: %s %d %d ref=%d %q ua=%q", kind, delta, bal, refAch, note, ua)
+	}
+	var userBal int64
+	dbs.Read.QueryRow("SELECT balance FROM users WHERE id=?", f.childID).Scan(&userBal)
+	if userBal != 20 {
+		t.Errorf("users.balance = %d, want 20", userBal)
+	}
+
+	// 同一 (成就, 孩子) 再落一次：主键冲突 → 整笔回滚，不产生第二行
+	dup := op
+	dup.UUID = "u-ach-2"
+	if err := dbs.WithTx(dup.Apply); err == nil {
+		t.Fatal("重复发奖的 Apply 应失败")
+	}
+	var stateN, ledgerN int64
+	dbs.Read.QueryRow("SELECT COUNT(*) FROM achievement_state").Scan(&stateN)
+	dbs.Read.QueryRow("SELECT COUNT(*) FROM ledger WHERE kind='achievement'").Scan(&ledgerN)
+	if stateN != 1 || ledgerN != 1 {
+		t.Errorf("重复后行数 state=%d ledger=%d, want 1/1", stateN, ledgerN)
+	}
+}

@@ -226,3 +226,38 @@ func (o PetOp) Apply(tx *sql.Tx) error {
 	}
 	return setBalance(tx, o.ChildID, o.BalanceAfter)
 }
+
+// AchievementOp：达成成就发奖（kind=achievement）。同一事务内先落 achievement_state 标记行
+// （主键冲突 = 已发过奖，整笔失败回滚），再落 ledger 行（note = "达成成就「标题」"的快照），
+// 最后更新 users.balance。
+type AchievementOp struct {
+	UUID          string
+	FamilyID      int64
+	ChildID       int64
+	AchievementID int64
+	Delta         int64
+	BalanceAfter  int64 // 入队时在 child.mu 内算好的快照
+	Note          string
+	CreatedAt     int64 // Unix 毫秒
+}
+
+func (o AchievementOp) Apply(tx *sql.Tx) error {
+	// 先落标记行：主键 (achievement_id, child_id) 冲突 = 已发过奖 → 整笔事务回滚
+	if _, err := tx.Exec(
+		"INSERT INTO achievement_state (achievement_id, child_id, achieved_at) VALUES (?,?,?)",
+		o.AchievementID, o.ChildID, o.CreatedAt,
+	); err != nil {
+		return fmt.Errorf("achievement 插入 achievement_state: %w", err)
+	}
+	// user_agent 列 NOT NULL：直接传空串（发奖无设备信息），与 EarnOp 同理
+	_, err := tx.Exec(
+		`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, ref_achievement_id, note, user_agent, created_at)
+		 VALUES (?,?,?,?,?,'achievement',?,?,?,?)`,
+		o.UUID, o.FamilyID, o.ChildID, o.Delta, o.BalanceAfter,
+		nullInt64(o.AchievementID), nullString(o.Note), "", o.CreatedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("achievement 插入 ledger: %w", err)
+	}
+	return setBalance(tx, o.ChildID, o.BalanceAfter)
+}
