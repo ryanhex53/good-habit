@@ -22,6 +22,7 @@ const groups = [
     items: [
       { to: '/parent/children', label: '孩子', icon: 'users' },
       { to: '/parent/items', label: '积分项', icon: 'check' },
+      { to: '/parent/achievements', label: '成就', icon: 'trophy' },
       { to: '/parent/prizes', label: '奖品与定价', icon: 'gift' },
     ],
   },

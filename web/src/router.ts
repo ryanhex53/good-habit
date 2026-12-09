@@ -27,6 +27,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'earn', component: () => import('./views/parent/EarnView.vue') },
       { path: 'children', component: () => import('./views/parent/ChildrenView.vue') },
       { path: 'items', component: () => import('./views/parent/ItemsView.vue') },
+      { path: 'achievements', component: () => import('./views/parent/AchievementsView.vue') },
       { path: 'prizes', component: () => import('./views/parent/PrizesView.vue') },
       { path: 'draws', component: () => import('./views/parent/DrawsView.vue') },
       { path: 'bills', component: () => import('./views/parent/BillsView.vue') },
