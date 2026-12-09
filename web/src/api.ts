@@ -67,6 +67,14 @@ export function errMsg(e: unknown): string {
       not_sick: '它很健康，不用治疗',
       invalid_name: '名字需要 1–8 个字',
       bad_species: '没有这种小动物',
+      // 成就；item_inactive 故意不映射——服务端文案「该积分项已停用」已具体，透出即可
+      invalid_title: '成就名称需为 1–30 个字，且不含换行等控制字符',
+      invalid_reward_points: '奖励积分须为 1~100000 的正整数',
+      invalid_condition_type: '达成条件类型不合法',
+      invalid_condition_value: '数值超出允许范围',
+      invalid_condition: '达成条件的字段不匹配',
+      invalid_species: '物种不合法',
+      condition_locked: '达成条件创建后不能修改，请新建一个成就',
     }
     return map[e.code] ?? e.message
   }

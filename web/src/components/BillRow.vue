@@ -13,7 +13,9 @@ const icon = computed(() =>
       ? '🎡'
       : props.row.kind === 'pet'
         ? '🐾'
-        : '✏️',
+        : props.row.kind === 'achievement'
+          ? '🏆'
+          : '✏️',
 )
 const reason = computed(() => {
   if (props.row.kind === 'earn') return props.row.itemTitle
@@ -24,14 +26,17 @@ const reason = computed(() => {
   if (props.row.kind === 'pet') {
     return `${PET_ACTION_LABEL[props.row.petAction] ?? '宠物'} · ${props.row.note}`
   }
+  // 🏆 行：note = 达成成就「{标题}」
+  if (props.row.kind === 'achievement') return props.row.note
   return props.row.note || '手动调整'
 })
-// 静态颜色映射（earn=绿，draw/adjust/pet=品牌橙，与原实现一致；小字用 brand-ink 保证对比度）
+// 静态颜色映射（earn/achievement=绿，draw/adjust/pet=品牌橙，与原实现一致；小字用 brand-ink 保证对比度）
 const deltaClass: Record<string, string> = {
   earn: 'text-success',
   draw: 'text-brand-ink',
   adjust: 'text-brand-ink',
   pet: 'text-brand-ink',
+  achievement: 'text-success',
 }
 </script>
 

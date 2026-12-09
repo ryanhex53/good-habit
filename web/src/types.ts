@@ -25,7 +25,7 @@ export interface GuideItem {
   points: number
 }
 
-export type LedgerKind = 'earn' | 'draw' | 'adjust' | 'pet'
+export type LedgerKind = 'earn' | 'draw' | 'adjust' | 'pet' | 'achievement'
 
 export interface LedgerRow {
   id: number
@@ -238,6 +238,55 @@ export interface OverviewPet {
   stage: PetStageLevel
   stageName: string
   sick: boolean
+}
+
+// ---- 成就（后端 internal/httpapi/achievements_handlers.go 契约）----
+export type AchievementConditionType =
+  | 'item_count' | 'adult_pets' | 'total_earn_points'
+  | 'collection_adult' | 'collection_adopted'
+
+export interface AchievementChildProgress {
+  childId: number
+  achievedAt: number | null
+  progress: number
+  applicable: boolean
+}
+
+export interface AchievementView {
+  id: number
+  title: string
+  conditionType: AchievementConditionType
+  conditionValue: number
+  refRewardItemId: number | null
+  refRewardItemTitle: string | null
+  refSpecies: PetSpeciesKey | null
+  refSpeciesName: string | null
+  rewardPoints: number
+  active: boolean
+  summary: string
+  children: AchievementChildProgress[]
+}
+
+export interface SpeciesMeta {
+  key: PetSpeciesKey
+  name: string
+  total: number
+}
+
+export interface AchievementsResp {
+  achievements: AchievementView[]
+  species: SpeciesMeta[]
+}
+
+export interface NewAchievement {
+  achievementId: number
+  title: string
+  rewardPoints: number
+  achievedAt: number
+}
+
+export interface SettleResp {
+  newlyAchieved: NewAchievement[]
 }
 
 // fmtTime：Unix 毫秒 → "M/D HH:mm"（浏览器本地时区）。
