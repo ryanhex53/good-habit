@@ -344,6 +344,146 @@ func TestMigrateFromV4PreservesLedger(t *testing.T) {
 	}
 }
 
+// TestMigrateFromV5PreservesAchievements：线上库停在 0005 时，0006 整表重建不得丢行——
+// 五种旧类型各一行逐列原样（id/条件/物种/奖励/启用）、achievement_state 随行保留、
+// 新条件类型可写且自增 id 从旧最大值续接。
+func TestMigrateFromV5PreservesAchievements(t *testing.T) {
+	dbs := open(t)
+	old := fstest.MapFS{}
+	for _, name := range []string{
+		"0001_init.sql", "0002_reward_item_children.sql", "0003_ledger_user_agent.sql",
+		"0004_pets.sql", "0005_achievements.sql",
+	} {
+		b, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatalf("读 %s: %v", name, err)
+		}
+		old[name] = &fstest.MapFile{Data: b}
+	}
+	if err := dbs.Migrate(old); err != nil {
+		t.Fatalf("迁到 0005: %v", err)
+	}
+
+	// 铺 family、child，五种旧条件类型各一行（item_count 的 ref_reward_item_id 留 NULL，
+	// CHECK 不强制它非空），active 0/1 混用；一行 achievement_state 指向 id=1。
+	now := int64(1730000000000)
+	var fid, cid int64
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO families (name, created_at) VALUES ('老家', ?)`, now)
+		if err != nil {
+			return err
+		}
+		fid, _ = res.LastInsertId()
+		res, err = tx.Exec(`INSERT INTO users (family_id, role, username, password_hash, display_name, created_at)
+			VALUES (?, 'child', 'oldkid', 'x', '老娃', ?)`, fid, now)
+		if err != nil {
+			return err
+		}
+		cid, _ = res.LastInsertId()
+		for _, a := range []struct {
+			id     int64
+			cond   string
+			val    int64
+			refSp  any
+			reward int64
+			active int64
+		}{
+			{1, "item_count", 10, nil, 5, 1},
+			{2, "adult_pets", 3, nil, 4, 1},
+			{3, "total_earn_points", 200, nil, 3, 0},
+			{4, "collection_adult", 2, "chicken", 2, 1},
+			{5, "collection_adopted", 15, "cat", 1, 0},
+		} {
+			if _, err := tx.Exec(`INSERT INTO achievements
+				(id, family_id, title, condition_type, condition_value, ref_reward_item_id, ref_species, reward_points, active, created_at)
+				VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+				a.id, fid, a.cond, a.cond, a.val, a.refSp, a.reward, a.active, now); err != nil {
+				return err
+			}
+		}
+		_, err = tx.Exec(`INSERT INTO achievement_state (achievement_id, child_id, achieved_at) VALUES (1, ?, ?)`, cid, now)
+		return err
+	}); err != nil {
+		t.Fatalf("铺旧行: %v", err)
+	}
+
+	if err := dbs.Migrate(migrations.FS); err != nil {
+		t.Fatalf("升级到 0006: %v", err)
+	}
+
+	// 旧行逐列核对：迁移只重建表，不改写历史
+	type achRow struct {
+		id     int64
+		cond   string
+		val    int64
+		refSp  sql.NullString
+		reward int64
+		active int64
+	}
+	want := []achRow{
+		{1, "item_count", 10, sql.NullString{}, 5, 1},
+		{2, "adult_pets", 3, sql.NullString{}, 4, 1},
+		{3, "total_earn_points", 200, sql.NullString{}, 3, 0},
+		{4, "collection_adult", 2, sql.NullString{String: "chicken", Valid: true}, 2, 1},
+		{5, "collection_adopted", 15, sql.NullString{String: "cat", Valid: true}, 1, 0},
+	}
+	rows, err := dbs.Read.Query(`SELECT id, condition_type, condition_value, ref_species, reward_points, active
+		FROM achievements ORDER BY id`)
+	if err != nil {
+		t.Fatalf("查成就: %v", err)
+	}
+	var got []achRow
+	for rows.Next() {
+		var r achRow
+		if err := rows.Scan(&r.id, &r.cond, &r.val, &r.refSp, &r.reward, &r.active); err != nil {
+			rows.Close()
+			t.Fatalf("扫成就: %v", err)
+		}
+		got = append(got, r)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		t.Fatalf("遍历成就: %v", err)
+	}
+	if len(got) != len(want) {
+		t.Fatalf("成就行数 = %d, want %d: %+v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("成就 %d = %+v, want %+v（重建不得改写历史行）", i, got[i], want[i])
+		}
+	}
+
+	// 达成标记随行保留
+	var stAch, stChild, stAt int64
+	if err := dbs.Read.QueryRow(`SELECT achievement_id, child_id, achieved_at FROM achievement_state`).
+		Scan(&stAch, &stChild, &stAt); err != nil {
+		t.Fatalf("读 achievement_state: %v", err)
+	}
+	if stAch != 1 || stChild != cid || stAt != now {
+		t.Errorf("achievement_state = %d/%d/%d, want 1/%d/%d", stAch, stChild, stAt, cid, now)
+	}
+
+	// 新条件类型可写，自增 id 从旧最大值 5 续接为 6
+	var newID int64
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO achievements
+			(family_id, title, condition_type, condition_value, reward_points, created_at)
+			VALUES (?, '多种', 'species_collection_adopted', 4, 1, ?)`, fid, now)
+		if err != nil {
+			return err
+		}
+		newID, err = res.LastInsertId()
+		return err
+	}); err != nil {
+		t.Fatalf("插入 species_collection_adopted 行: %v", err)
+	}
+	if newID != 6 {
+		t.Errorf("新行 id = %d, want 6（自增应从旧行最大值续接）", newID)
+	}
+}
+
 // TestMultiPetsAndPrices：同一孩子可同时领养多只宠物（无唯一约束限制）；
 // 四项宠物价格默认 30 / 3 / 2 / 5。
 func TestMultiPetsAndPrices(t *testing.T) {
