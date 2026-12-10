@@ -1915,6 +1915,9 @@
 
 ### Task 12: 前端——结算 composable、庆祝队列、礼花、庆祝宿主
 
+> 2026-12-10 验收后修订（二）：庆祝通知由 toast 改为带「收下」按钮的弹窗（成就名 / 得分 / 达成条件说明），见设计文档 §4.5——本任务里的「庆祝卡」文案、`CELEBRATE_MS` 自动换条与宿主模板已被取代；结算响应 `newlyAchieved` 多了 `summary`（Task 7 的 `award`）。队列与宿主的挂载位置不变。
+> 2026-12-10 验收后修订（三）：礼花不再检查系统「减少动态效果」，一律播放（用户决定；`burstConfetti` 里的 matchMedia 早退与验收清单第 8 条「reduce 下不喷」已被取代，见设计文档 D11 / §4.5 / 决策 X）。
+
 **Files:**
 - Create: `web/src/composables/useSettleAchievements.ts`、`web/src/composables/useAchievementCelebration.ts`、`web/src/fx/confetti.ts`、`web/src/components/AchievementCelebrationHost.vue`
 - Modify: `web/src/App.vue`
