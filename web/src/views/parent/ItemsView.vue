@@ -30,9 +30,10 @@ const showScopeControls = computed(
   () => showAddChips.value || items.value.some((it) => it.childIds.length > 0),
 )
 // 添加卡片选中了孩子时，列表只显示适用于这些孩子的项（childIds 为空 = 所有孩子，照常显示）；
-// 「所有孩子」或指定模式未选任何孩子 → 不过滤。停用项默认隐藏，开关打开后保留置灰显示。
+// 「所有孩子」或指定模式未选任何孩子 → 不过滤。默认只列启用中的项；「显示已停用」按下时只列已停用的。
 const visibleItems = computed(() => {
-  const list = showInactive.value ? items.value : items.value.filter((it) => it.active)
+  const onlyInactive = showInactive.value && hasInactive.value
+  const list = items.value.filter((it) => (onlyInactive ? !it.active : it.active))
   const sel = newScope.value
   if (sel === 'all' || sel.length === 0) return list
   return list.filter((it) => it.childIds.length === 0 || it.childIds.some((id) => sel.includes(id)))
@@ -40,7 +41,8 @@ const visibleItems = computed(() => {
 // 过滤后为空时区分「家里还没有积分项」和「这些孩子暂无适用的项」
 const emptyText = computed(() => {
   if (items.value.length === 0) return '还没有积分项'
-  if (!showInactive.value && items.value.every((it) => !it.active)) return '没有启用中的积分项'
+  if (showInactive.value && hasInactive.value) return '没有已停用的积分项'
+  if (items.value.every((it) => !it.active)) return '没有启用中的积分项'
   const sel = newScope.value
   if (sel === 'all' || sel.length === 0) return '还没有积分项'
   const names = sel
@@ -147,7 +149,13 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="积分项" />
+    <PageHeader title="积分项">
+      <template #actions>
+        <div v-if="hasInactive" class="flex justify-end">
+          <ShowInactiveToggle v-model="showInactive" />
+        </div>
+      </template>
+    </PageHeader>
     <div v-if="error" class="alert alert-error py-2 text-sm" role="alert">{{ error }}</div>
 
     <div class="surface p-5">
@@ -182,9 +190,6 @@ onMounted(load)
     </div>
 
     <div class="mt-6 flex flex-col gap-3">
-      <div v-if="hasInactive" class="flex justify-end">
-        <ShowInactiveToggle v-model="showInactive" />
-      </div>
       <RowCard v-for="it in visibleItems" :key="it.id" :class="!it.active ? 'opacity-60' : ''">
         <p class="flex flex-wrap items-center gap-2">
           <span class="font-medium">{{ it.title }}</span>

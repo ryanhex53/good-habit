@@ -13,11 +13,13 @@ const prizes = ref<PrizeAdminView[]>([])
 const error = ref('')
 const newName = ref('')
 const newEmoji = ref('')
-// 列表默认只显示启用中的奖品；有已停用项时才给「显示已停用」开关
+// 列表默认只显示启用中的奖品；「显示已停用」按下时只列已停用的
 const showInactive = ref(false)
 const hasInactive = computed(() => prizes.value.some((pz) => !pz.active))
 const visiblePrizes = computed(() =>
-  showInactive.value ? prizes.value : prizes.value.filter((pz) => pz.active),
+  showInactive.value && hasInactive.value
+    ? prizes.value.filter((pz) => !pz.active)
+    : prizes.value.filter((pz) => pz.active),
 )
 
 const singleCost = ref<number | null>(null)
@@ -134,7 +136,13 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="奖品与定价" />
+    <PageHeader title="奖品与定价">
+      <template #actions>
+        <div v-if="hasInactive" class="flex justify-end">
+          <ShowInactiveToggle v-model="showInactive" />
+        </div>
+      </template>
+    </PageHeader>
     <div v-if="error" class="alert alert-error py-2 text-sm" role="alert">{{ error }}</div>
 
     <div class="surface p-5">
@@ -264,9 +272,6 @@ onMounted(load)
     </div>
 
     <div class="mt-6 flex flex-col gap-3">
-      <div v-if="hasInactive" class="flex justify-end">
-        <ShowInactiveToggle v-model="showInactive" />
-      </div>
       <RowCard v-for="pz in visiblePrizes" :key="pz.id" :class="!pz.active ? 'opacity-60' : ''">
         <p class="flex items-center gap-2">
           <span class="text-2xl">{{ pz.emoji }}</span>
@@ -285,7 +290,13 @@ onMounted(load)
     </div>
     <EmptyState
       v-if="visiblePrizes.length === 0"
-      :text="prizes.length === 0 ? '转盘还没有奖品' : '没有启用中的奖品'"
+      :text="
+        prizes.length === 0
+          ? '转盘还没有奖品'
+          : showInactive && hasInactive
+            ? '没有已停用的奖品'
+            : '没有启用中的奖品'
+      "
       :sub="prizes.length === 0 ? '可添加：水果糖 / 巧克力 / 自选零食之类的小奖品' : ''"
     />
   </div>

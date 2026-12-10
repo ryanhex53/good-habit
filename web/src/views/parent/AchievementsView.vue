@@ -6,6 +6,7 @@ import EmptyState from '../../components/ui/EmptyState.vue'
 import PageHeader from '../../components/ui/PageHeader.vue'
 import RowCard from '../../components/ui/RowCard.vue'
 import ShowInactiveToggle from '../../components/ShowInactiveToggle.vue'
+import { useAchievementCelebration } from '../../composables/useAchievementCelebration'
 import type {
   AchievementChildProgress,
   AchievementConditionType,
@@ -38,8 +39,24 @@ const editing = ref<AchievementView | null>(null)
 const showInactive = ref(false)
 const hasInactive = computed(() => achievements.value.some((a) => !a.active))
 const visibleAchievements = computed(() =>
-  showInactive.value ? achievements.value : achievements.value.filter((a) => a.active),
+  showInactive.value && hasInactive.value
+    ? achievements.value.filter((a) => !a.active)
+    : achievements.value.filter((a) => a.active),
 )
+
+// 「预览庆祝效果」：家长页自己排一条假成就，只演示弹窗 + 礼花，不结算、不发分
+const { enqueue: enqueueCelebration } = useAchievementCelebration()
+function previewCelebration(): void {
+  enqueueCelebration([
+    {
+      achievementId: 0,
+      title: '刷牙小达人',
+      rewardPoints: 20,
+      achievedAt: Date.now(),
+      summary: '累计获得「刷牙」10 次',
+    },
+  ])
+}
 
 // 添加表单：数字输入一律 number | '' | null（v-model.number 清空时给的是 ''，不是 null）
 const newTitle = ref('')
@@ -158,7 +175,19 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="成就" />
+    <PageHeader title="成就">
+      <template #actions>
+        <button
+          class="btn btn-ghost max-lg:min-h-11 lg:h-8 lg:min-h-8 lg:px-2.5 lg:text-sm"
+          @click="previewCelebration"
+        >
+          预览庆祝效果
+        </button>
+        <div v-if="hasInactive" class="flex justify-end">
+          <ShowInactiveToggle v-model="showInactive" />
+        </div>
+      </template>
+    </PageHeader>
     <div v-if="error" class="alert alert-error py-2 text-sm" role="alert">{{ error }}</div>
 
     <div class="surface p-5">
@@ -245,9 +274,6 @@ onMounted(load)
     </div>
 
     <div class="mt-6 flex flex-col gap-3">
-      <div v-if="hasInactive" class="flex justify-end">
-        <ShowInactiveToggle v-model="showInactive" />
-      </div>
       <RowCard v-for="a in visibleAchievements" :key="a.id" :class="!a.active ? 'opacity-60' : ''">
         <div class="flex flex-col gap-2">
           <p class="flex flex-wrap items-center gap-2">
@@ -277,7 +303,13 @@ onMounted(load)
     </div>
     <EmptyState
       v-if="visibleAchievements.length === 0"
-      :text="achievements.length === 0 ? '还没有成就' : '没有启用中的成就'"
+      :text="
+        achievements.length === 0
+          ? '还没有成就'
+          : showInactive && hasInactive
+            ? '没有已停用的成就'
+            : '没有启用中的成就'
+      "
     />
 
     <AchievementEditDialog

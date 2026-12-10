@@ -10,7 +10,7 @@ const ON =
 <template>
   <button
     type="button"
-    class="btn rounded-full max-lg:btn-lg"
+    class="btn btn-ghost max-lg:min-h-11 lg:h-8 lg:min-h-8 lg:px-2.5 lg:text-sm"
     :class="modelValue ? ON : 'btn-soft'"
     :aria-pressed="modelValue"
     @click="emit('update:modelValue', !modelValue)"
