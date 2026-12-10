@@ -244,6 +244,7 @@ export interface OverviewPet {
 export type AchievementConditionType =
   | 'item_count' | 'adult_pets' | 'total_earn_points'
   | 'collection_adult' | 'collection_adopted'
+  | 'species_collection_adult' | 'species_collection_adopted'
 
 export interface AchievementChildProgress {
   childId: number
@@ -283,6 +284,8 @@ export interface NewAchievement {
   title: string
   rewardPoints: number
   achievedAt: number
+  /** 达成条件的说明（发奖时的快照，如「累计获得「刷牙」10 次」） */
+  summary: string
 }
 
 export interface SettleResp {

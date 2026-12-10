@@ -16,7 +16,9 @@ const reward = ref<number | '' | null>(props.achievement.rewardPoints)
 
 // N 上限随（不可改的）条件类型而定：收集类取该物种图鉴格数，其余 1,000,000（与服务端一致）
 const isCollection = props.achievement.conditionType.startsWith('collection_')
+const isSpeciesCount = props.achievement.conditionType.startsWith('species_collection_')
 const maxValue = computed(() => {
+  if (isSpeciesCount) return props.species.length
   if (!isCollection) return 1_000_000
   return props.species.find((sp) => sp.key === props.achievement.refSpecies)?.total ?? 0
 })
@@ -66,7 +68,12 @@ async function save(): Promise<void> {
           <input id="edit-ach-title" v-model="title" class="input w-full text-base" />
         </div>
         <div>
-          <label class="field-label" for="edit-ach-value">数值</label>
+          <!-- 上限提示放进标签行：若放输入框下方，这一列会比别的列高，items-end 会把整列顶上去 -->
+          <label class="field-label" for="edit-ach-value"
+            >数值<span v-if="(isCollection || isSpeciesCount) && maxValue > 0" class="ml-1.5 font-normal text-base-content/50"
+              >最多 {{ maxValue }}</span
+            ></label
+          >
           <input
             id="edit-ach-value"
             v-model.number="value"
@@ -75,7 +82,6 @@ async function save(): Promise<void> {
             :max="maxValue"
             class="input w-28 text-base"
           />
-          <p v-if="isCollection && maxValue > 0" class="mt-1 text-xs text-base-content/50">最多 {{ maxValue }}</p>
         </div>
         <div>
           <label class="field-label" for="edit-ach-reward">奖励积分</label>

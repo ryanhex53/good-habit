@@ -22,6 +22,8 @@ const CONDITIONS: { key: AchievementConditionType; label: string; unit: string }
   { key: 'total_earn_points', label: '累计得分', unit: '分' },
   { key: 'collection_adult', label: '集齐图鉴（养到成年）', unit: '种' },
   { key: 'collection_adopted', label: '集齐图鉴（领养到即算）', unit: '种' },
+  { key: 'species_collection_adult', label: '集齐多个物种（养到成年）', unit: '个物种' },
+  { key: 'species_collection_adopted', label: '集齐多个物种（领养到即算）', unit: '个物种' },
 ]
 
 const achievements = ref<AchievementView[]>([])
@@ -43,11 +45,15 @@ const newReward = ref<number | '' | null>(null)
 const isCollection = computed(
   () => newType.value === 'collection_adult' || newType.value === 'collection_adopted',
 )
+const isSpeciesCount = computed(
+  () => newType.value === 'species_collection_adult' || newType.value === 'species_collection_adopted',
+)
 const unit = computed(() => CONDITIONS.find((c) => c.key === newType.value)?.unit ?? '')
 // 数值标签：未选类型时还没有单位可带
 const valueLabel = computed(() => (unit.value ? `数值（${unit.value}）` : '数值'))
 // N 上限：收集类取所选物种的图鉴格数，其余 1,000,000（与服务端一致）
 const maxValue = computed(() => {
+  if (isSpeciesCount.value) return species.value.length
   if (!isCollection.value) return 1_000_000
   return species.value.find((sp) => sp.key === newSpecies.value)?.total ?? 0
 })
@@ -126,9 +132,11 @@ function chipText(a: AchievementView, c: AchievementChildProgress): string {
     return `✅${name} ${d.getMonth() + 1}/${d.getDate()}`
   }
   if (!c.applicable && c.progress === 0) return `${name} 不适用`
-  const progress = a.conditionType.startsWith('collection_')
-    ? `已集齐 ${c.progress}/${a.conditionValue} 种`
-    : `${c.progress}/${a.conditionValue}`
+  const progress = a.conditionType.startsWith('species_collection_')
+    ? `已集齐 ${c.progress}/${a.conditionValue} 个物种`
+    : a.conditionType.startsWith('collection_')
+      ? `已集齐 ${c.progress}/${a.conditionValue} 种`
+      : `${c.progress}/${a.conditionValue}`
   return c.progress >= a.conditionValue ? `${name} ${progress} ·待结算` : `${name} ${progress}`
 }
 
@@ -162,7 +170,13 @@ onMounted(load)
             </select>
           </div>
           <div>
-            <label class="field-label" for="new-ach-value">{{ valueLabel }}</label>
+            <!-- 上限提示放进标签行：若放输入框下方，这一列会比别的列高，items-end 会把整列顶上去 -->
+            <label class="field-label" for="new-ach-value"
+              >{{ valueLabel
+              }}<span v-if="(isCollection || isSpeciesCount) && maxValue > 0" class="ml-1.5 font-normal text-base-content/50"
+                >最多 {{ maxValue }}</span
+              ></label
+            >
             <div class="flex items-center gap-2">
               <input
                 id="new-ach-value"
@@ -174,7 +188,7 @@ onMounted(load)
               />
               <!-- 收集类：一键填满图鉴格数（还没选物种时没有上限可填） -->
               <button
-                v-if="isCollection && maxValue > 0"
+                v-if="(isCollection || isSpeciesCount) && maxValue > 0"
                 type="button"
                 class="btn btn-ghost max-lg:min-h-11 lg:h-8 lg:min-h-8 lg:px-2.5 lg:text-sm"
                 @click="newValue = maxValue"
@@ -182,9 +196,6 @@ onMounted(load)
                 全部
               </button>
             </div>
-            <p v-if="isCollection && maxValue > 0" class="mt-1 text-xs text-base-content/50">
-              最多 {{ maxValue }}
-            </p>
           </div>
           <div v-if="newType === 'item_count'" class="w-full sm:w-56">
             <label class="field-label" for="new-ach-item">目标积分项</label>
