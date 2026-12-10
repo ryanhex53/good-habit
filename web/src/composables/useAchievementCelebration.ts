@@ -1,13 +1,11 @@
 import { ref, type Ref } from 'vue'
 import type { NewAchievement } from '../types'
 
-/** 一条庆祝卡的停留时长（毫秒）。 */
-export const CELEBRATE_MS = 3000
-/** 两条之间留给淡出动画的间隔（毫秒；toast-fade 离场 0.25s）。 */
+/** 两条之间留给上一个弹窗卸载的间隔（毫秒）。 */
 export const CELEBRATION_GAP_MS = 260
 
 // 模块级单例：整个应用共享一条队列，且不挂 router.afterEach——
-// 普通 toast 切页即清（useToast.ts），庆祝不能走它：孩子播到一半切页面，剩下的继续播完。
+// 普通 toast 切页即清（useToast.ts），庆祝不能走它：孩子看着弹窗时切页面，剩下的继续播完。
 const current = ref<NewAchievement | null>(null)
 const queue: NewAchievement[] = []
 
@@ -20,7 +18,7 @@ function promoteNext(): void {
   current.value = queue.shift() ?? null
 }
 
-/** 当前这条播完：清空卡片，间隔后取下一条（由庆祝宿主在 CELEBRATE_MS 后调用）。 */
+/** 孩子点了「收下」：关掉当前弹窗，间隔后取下一条（由庆祝宿主在按钮点击时调用）。 */
 function advance(): void {
   current.value = null
   window.clearTimeout(gapTimer)
