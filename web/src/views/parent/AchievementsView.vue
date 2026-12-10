@@ -42,9 +42,9 @@ const newItemId = ref<number | ''>('')
 const newSpecies = ref('')
 const newReward = ref<number | '' | null>(null)
 
-// 换条件类型就清空 N：上限随类型变（物种格数 3/15 ↔ 物种数 4），旧值常常越界，
+// 换条件类型 / 目标物种就清空 N：上限跟着变（物种数 4、各物种图鉴 3/15），旧值常常越界，
 // 不解释的话「添加」只是变灰，让人以为坏了
-watch(newType, () => {
+watch([newType, newSpecies], () => {
   newValue.value = null
 })
 
