@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { api, errMsg } from '../../api'
 import AchievementEditDialog from '../../components/AchievementEditDialog.vue'
 import EmptyState from '../../components/ui/EmptyState.vue'
@@ -41,6 +41,12 @@ const newValue = ref<number | '' | null>(null)
 const newItemId = ref<number | ''>('')
 const newSpecies = ref('')
 const newReward = ref<number | '' | null>(null)
+
+// 换条件类型就清空 N：上限随类型变（物种格数 3/15 ↔ 物种数 4），旧值常常越界，
+// 不解释的话「添加」只是变灰，让人以为坏了
+watch(newType, () => {
+  newValue.value = null
+})
 
 const isCollection = computed(
   () => newType.value === 'collection_adult' || newType.value === 'collection_adopted',
