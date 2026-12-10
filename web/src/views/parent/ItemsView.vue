@@ -4,6 +4,7 @@ import { api, ApiError, errMsg } from '../../api'
 import { useDialogs } from '../../composables/useDialogs'
 import ChildScopeChips from '../../components/ChildScopeChips.vue'
 import ItemScopeDialog from '../../components/ItemScopeDialog.vue'
+import ShowInactiveToggle from '../../components/ShowInactiveToggle.vue'
 import EmptyState from '../../components/ui/EmptyState.vue'
 import PageHeader from '../../components/ui/PageHeader.vue'
 import RowCard from '../../components/ui/RowCard.vue'
@@ -17,6 +18,9 @@ const newPoints = ref<number | null>(null)
 const newScope = ref<ItemScope>('all')
 // 「适用孩子」弹窗的目标积分项；非空时挂载弹窗，关闭即置回 null
 const scopeTarget = ref<ItemView | null>(null)
+// 列表默认只显示启用中的积分项；有已停用项时才给「显示已停用」开关
+const showInactive = ref(false)
+const hasInactive = computed(() => items.value.some((it) => !it.active))
 
 const activeChildren = computed(() => children.value.filter((c) => c.active))
 // chip 排仅当启用中的孩子 ≥ 2 时显示（单孩家庭没有选择的意义）
@@ -26,15 +30,17 @@ const showScopeControls = computed(
   () => showAddChips.value || items.value.some((it) => it.childIds.length > 0),
 )
 // 添加卡片选中了孩子时，列表只显示适用于这些孩子的项（childIds 为空 = 所有孩子，照常显示）；
-// 「所有孩子」或指定模式未选任何孩子 → 不过滤。停用项保留置灰，只按范围过滤。
+// 「所有孩子」或指定模式未选任何孩子 → 不过滤。停用项默认隐藏，开关打开后保留置灰显示。
 const visibleItems = computed(() => {
+  const list = showInactive.value ? items.value : items.value.filter((it) => it.active)
   const sel = newScope.value
-  if (sel === 'all' || sel.length === 0) return items.value
-  return items.value.filter((it) => it.childIds.length === 0 || it.childIds.some((id) => sel.includes(id)))
+  if (sel === 'all' || sel.length === 0) return list
+  return list.filter((it) => it.childIds.length === 0 || it.childIds.some((id) => sel.includes(id)))
 })
 // 过滤后为空时区分「家里还没有积分项」和「这些孩子暂无适用的项」
 const emptyText = computed(() => {
   if (items.value.length === 0) return '还没有积分项'
+  if (!showInactive.value && items.value.every((it) => !it.active)) return '没有启用中的积分项'
   const sel = newScope.value
   if (sel === 'all' || sel.length === 0) return '还没有积分项'
   const names = sel
@@ -176,6 +182,9 @@ onMounted(load)
     </div>
 
     <div class="mt-6 flex flex-col gap-3">
+      <div v-if="hasInactive" class="flex justify-end">
+        <ShowInactiveToggle v-model="showInactive" />
+      </div>
       <RowCard v-for="it in visibleItems" :key="it.id" :class="!it.active ? 'opacity-60' : ''">
         <p class="flex flex-wrap items-center gap-2">
           <span class="font-medium">{{ it.title }}</span>

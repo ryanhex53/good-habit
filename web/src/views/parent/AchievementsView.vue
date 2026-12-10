@@ -5,6 +5,7 @@ import AchievementEditDialog from '../../components/AchievementEditDialog.vue'
 import EmptyState from '../../components/ui/EmptyState.vue'
 import PageHeader from '../../components/ui/PageHeader.vue'
 import RowCard from '../../components/ui/RowCard.vue'
+import ShowInactiveToggle from '../../components/ShowInactiveToggle.vue'
 import type {
   AchievementChildProgress,
   AchievementConditionType,
@@ -33,6 +34,12 @@ const children = ref<ChildView[]>([])
 const error = ref('')
 // 编辑弹窗的目标成就；非空时挂载弹窗，关闭即置回 null
 const editing = ref<AchievementView | null>(null)
+// 列表默认只显示启用中的成就；有已停用项时才给「显示已停用」开关
+const showInactive = ref(false)
+const hasInactive = computed(() => achievements.value.some((a) => !a.active))
+const visibleAchievements = computed(() =>
+  showInactive.value ? achievements.value : achievements.value.filter((a) => a.active),
+)
 
 // 添加表单：数字输入一律 number | '' | null（v-model.number 清空时给的是 ''，不是 null）
 const newTitle = ref('')
@@ -238,7 +245,10 @@ onMounted(load)
     </div>
 
     <div class="mt-6 flex flex-col gap-3">
-      <RowCard v-for="a in achievements" :key="a.id" :class="!a.active ? 'opacity-60' : ''">
+      <div v-if="hasInactive" class="flex justify-end">
+        <ShowInactiveToggle v-model="showInactive" />
+      </div>
+      <RowCard v-for="a in visibleAchievements" :key="a.id" :class="!a.active ? 'opacity-60' : ''">
         <div class="flex flex-col gap-2">
           <p class="flex flex-wrap items-center gap-2">
             <span class="font-medium">{{ a.title }}</span>
@@ -265,7 +275,10 @@ onMounted(load)
         </template>
       </RowCard>
     </div>
-    <EmptyState v-if="achievements.length === 0" text="还没有成就" />
+    <EmptyState
+      v-if="visibleAchievements.length === 0"
+      :text="achievements.length === 0 ? '还没有成就' : '没有启用中的成就'"
+    />
 
     <AchievementEditDialog
       v-if="editing"

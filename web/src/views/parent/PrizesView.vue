@@ -6,12 +6,19 @@ import { useToast } from '../../composables/useToast'
 import EmptyState from '../../components/ui/EmptyState.vue'
 import PageHeader from '../../components/ui/PageHeader.vue'
 import RowCard from '../../components/ui/RowCard.vue'
+import ShowInactiveToggle from '../../components/ShowInactiveToggle.vue'
 import type { PetConfig, PrizeAdminView } from '../../types'
 
 const prizes = ref<PrizeAdminView[]>([])
 const error = ref('')
 const newName = ref('')
 const newEmoji = ref('')
+// 列表默认只显示启用中的奖品；有已停用项时才给「显示已停用」开关
+const showInactive = ref(false)
+const hasInactive = computed(() => prizes.value.some((pz) => !pz.active))
+const visiblePrizes = computed(() =>
+  showInactive.value ? prizes.value : prizes.value.filter((pz) => pz.active),
+)
 
 const singleCost = ref<number | null>(null)
 const doubleCost = ref<number | null>(null)
@@ -257,7 +264,10 @@ onMounted(load)
     </div>
 
     <div class="mt-6 flex flex-col gap-3">
-      <RowCard v-for="pz in prizes" :key="pz.id" :class="!pz.active ? 'opacity-60' : ''">
+      <div v-if="hasInactive" class="flex justify-end">
+        <ShowInactiveToggle v-model="showInactive" />
+      </div>
+      <RowCard v-for="pz in visiblePrizes" :key="pz.id" :class="!pz.active ? 'opacity-60' : ''">
         <p class="flex items-center gap-2">
           <span class="text-2xl">{{ pz.emoji }}</span>
           <span class="font-medium">{{ pz.name }}</span>
@@ -274,9 +284,9 @@ onMounted(load)
       </RowCard>
     </div>
     <EmptyState
-      v-if="prizes.length === 0"
-      text="转盘还没有奖品"
-      sub="可添加：水果糖 / 巧克力 / 自选零食之类的小奖品"
+      v-if="visiblePrizes.length === 0"
+      :text="prizes.length === 0 ? '转盘还没有奖品' : '没有启用中的奖品'"
+      :sub="prizes.length === 0 ? '可添加：水果糖 / 巧克力 / 自选零食之类的小奖品' : ''"
     />
   </div>
 </template>
