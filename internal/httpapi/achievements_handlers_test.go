@@ -109,6 +109,8 @@ func TestAchievementCRUD(t *testing.T) {
 		{map[string]any{"title": "鸡", "conditionType": "collection_adult", "conditionValue": 3, "refSpecies": "chicken", "rewardPoints": 1}, "把小鸡的全部 3 种都养到成年"},
 		{map[string]any{"title": "猫格", "conditionType": "collection_adopted", "conditionValue": 15, "refSpecies": "cat", "rewardPoints": 1}, "集齐小猫的全部 15 种"},
 		{map[string]any{"title": "猫格5", "conditionType": "collection_adopted", "conditionValue": 5, "refSpecies": "cat", "rewardPoints": 1}, "集齐小猫的 5 种（领养到即算）"},
+		{map[string]any{"title": "多种", "conditionType": "species_collection_adopted", "conditionValue": 4, "rewardPoints": 1}, "集齐全部 4 个物种的图鉴（领养到即算）"},
+		{map[string]any{"title": "多种2", "conditionType": "species_collection_adult", "conditionValue": 2, "rewardPoints": 1}, "集齐任意 2 个物种的图鉴（养到成年）"},
 	} {
 		if got := mkAchievement(t, h, pc, c.body).Summary; got != c.want {
 			t.Errorf("summary = %q, want %q", got, c.want)
@@ -159,6 +161,8 @@ func TestAchievementValidation(t *testing.T) {
 		{"收集类缺物种", body(map[string]any{"conditionType": "collection_adult"}), "invalid_species"},
 		{"收集类物种非法", body(map[string]any{"conditionType": "collection_adopted", "refSpecies": "dragon"}), "invalid_species"},
 		{"集齐数超物种格数", body(map[string]any{"conditionType": "collection_adopted", "refSpecies": "chicken", "conditionValue": 4}), "invalid_condition_value"},
+		{"跨物种类带物种", body(map[string]any{"conditionType": "species_collection_adopted", "refSpecies": "chicken"}), "invalid_species"},
+		{"跨物种数超物种数", body(map[string]any{"conditionType": "species_collection_adult", "conditionValue": 5}), "invalid_condition_value"},
 		{"目标积分项已停用", body(map[string]any{"conditionType": "item_count", "refRewardItemId": off.ID}), "item_inactive"},
 	} {
 		rr := doJSON(h, "POST", "/api/achievements", c.body, pc)
@@ -368,7 +372,7 @@ func TestAchievementSettleAwardsOnce(t *testing.T) {
 	resp := settle(t, h, kc)
 	if len(resp.NewlyAchieved) != 1 || resp.NewlyAchieved[0].AchievementID != ach.ID ||
 		resp.NewlyAchieved[0].Title != "刷牙小达人" || resp.NewlyAchieved[0].RewardPoints != 20 ||
-		resp.NewlyAchieved[0].AchievedAt <= 0 {
+		resp.NewlyAchieved[0].AchievedAt <= 0 || resp.NewlyAchieved[0].Summary != "累计获得「刷牙」3 次" {
 		t.Errorf("达标结算 = %+v", resp.NewlyAchieved)
 	}
 	if got := deps.Store.Child(child.ID).Bal(); got != 35 {
@@ -462,6 +466,55 @@ func TestAchievementSettleAllTypes(t *testing.T) {
 	}
 	if got := deps.Store.Child(child.ID).Bal(); got != 1075 {
 		t.Errorf("余额 = %d, want 1075", got)
+	}
+	assertLedgerChain(t, deps.DBs, child.ID)
+}
+
+func TestAchievementSettleSpeciesCollection(t *testing.T) {
+	deps, svc := newPetDeps(t)
+	h := New(deps)
+	p := regParent(t, svc, "achspecies")
+	pc := parentCookie(p.Token)
+	child := mkChild(t, h, pc, "achspecieskid", "娃")
+	kc := loginAs(t, h, "achspecieskid", "password8")
+	achO := mkAchievement(t, h, pc, map[string]any{"title": "多物种领养", "conditionType": "species_collection_adopted", "conditionValue": 2, "rewardPoints": 7})
+	achA := mkAchievement(t, h, pc, map[string]any{"title": "多物种成年", "conditionType": "species_collection_adult", "conditionValue": 1, "rewardPoints": 3})
+
+	// 第一轮：只集齐小鸡（3 格，领养即算）→ 跨物种进度 1/2，不发奖
+	for _, v := range []string{"common", "rare", "ultra"} {
+		addPet(deps, child.ID, "chicken", "yellow", v, 0)
+	}
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 0 {
+		t.Fatalf("只集齐一个物种不应发奖: %+v", resp.NewlyAchieved)
+	}
+	// 管理页进度 = 完整物种数（1/2）
+	var prog int64 = -1
+	for _, a := range listAchievements(t, h, pc).Achievements {
+		if a.ID != achO.ID {
+			continue
+		}
+		for _, c := range a.Children {
+			if c.ChildID == child.ID {
+				prog = c.Progress
+			}
+		}
+	}
+	if prog != 1 {
+		t.Fatalf("跨物种进度 = %d, want 1", prog)
+	}
+	// 第二轮：集齐小鸭 → 领养口径达成（2/2）
+	for _, v := range []string{"common", "rare", "ultra"} {
+		addPet(deps, child.ID, "duck", "yellow", v, 0)
+	}
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 1 || resp.NewlyAchieved[0].AchievementID != achO.ID {
+		t.Fatalf("第二轮 = %+v, want 只有 %d", resp.NewlyAchieved, achO.ID)
+	}
+	// 第三轮：把小鸡三格推到成年 → 成年口径集齐 1 个物种
+	for _, v := range []string{"common", "rare", "ultra"} {
+		addPet(deps, child.ID, "chicken", "yellow", v, 168)
+	}
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 1 || resp.NewlyAchieved[0].AchievementID != achA.ID {
+		t.Fatalf("第三轮 = %+v, want %d", resp.NewlyAchieved, achA.ID)
 	}
 	assertLedgerChain(t, deps.DBs, child.ID)
 }

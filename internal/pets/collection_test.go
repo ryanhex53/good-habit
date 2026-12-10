@@ -51,3 +51,30 @@ func TestSpeciesTotal(t *testing.T) {
 		}
 	}
 }
+
+func TestFullyCollectedSpecies(t *testing.T) {
+	full := []State{
+		petAt("chicken", "yellow", "common", 0),
+		petAt("chicken", "yellow", "rare", 0),
+		petAt("chicken", "yellow", "ultra", 0),
+		petAt("cat", "orange", "common", 0), // 小猫只集齐 1/15 格
+	}
+	if got := FullyCollectedSpecies(full, false, A); got != 1 {
+		t.Errorf("领养口径 = %d, want 1（小鸡整图鉴 3 格）", got)
+	}
+	adult := []State{
+		petAt("chicken", "yellow", "common", 168),
+		petAt("chicken", "yellow", "rare", 168),
+		petAt("chicken", "yellow", "ultra", 168),
+		petAt("duck", "yellow", "common", 167), // 差一点成年，不算；且只有 1/3 格
+	}
+	if got := FullyCollectedSpecies(adult, true, A); got != 1 {
+		t.Errorf("成年口径 = %d, want 1（小鸭那格 167 不算成年，且本来也只 1/3 格）", got)
+	}
+	if got := FullyCollectedSpecies(adult, false, A); got != 1 {
+		t.Errorf("领养口径（成年列表）= %d, want 1（小鸡完整；小鸭只有 1 格）", got)
+	}
+	if got := FullyCollectedSpecies(nil, false, A); got != 0 {
+		t.Errorf("空列表 = %d, want 0", got)
+	}
+}

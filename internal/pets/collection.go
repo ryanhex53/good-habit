@@ -41,3 +41,14 @@ func SpeciesTotal(species string) int {
 	}
 	return total
 }
+
+// FullyCollectedSpecies 目录里图鉴完整（每格至少一只满足口径）的物种数；adultOnly 时只按成年宠物算。
+func FullyCollectedSpecies(pets []State, adultOnly bool, now int64) int {
+	n := 0
+	for _, sp := range Catalog() {
+		if CollectedCount(pets, sp.Key, adultOnly, now) >= SpeciesTotal(sp.Key) {
+			n++
+		}
+	}
+	return n
+}

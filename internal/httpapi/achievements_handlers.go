@@ -80,6 +80,18 @@ func summaryOf(a store.Achievement) string {
 			return fmt.Sprintf("集齐%s的 %d 种（养到成年）", sp.Name, a.ConditionValue)
 		}
 		return fmt.Sprintf("集齐%s的 %d 种（领养到即算）", sp.Name, a.ConditionValue)
+	case "species_collection_adult", "species_collection_adopted":
+		total := int64(len(pets.Catalog()))
+		if a.ConditionValue == total {
+			if a.ConditionType == "species_collection_adult" {
+				return fmt.Sprintf("集齐全部 %d 个物种的图鉴（养到成年）", total)
+			}
+			return fmt.Sprintf("集齐全部 %d 个物种的图鉴（领养到即算）", total)
+		}
+		if a.ConditionType == "species_collection_adult" {
+			return fmt.Sprintf("集齐任意 %d 个物种的图鉴（养到成年）", a.ConditionValue)
+		}
+		return fmt.Sprintf("集齐任意 %d 个物种的图鉴（领养到即算）", a.ConditionValue)
 	}
 	return ""
 }
@@ -139,6 +151,10 @@ func (s *achievementService) metric(a store.Achievement, childID int64, list []p
 		return int64(pets.CollectedCount(list, a.RefSpecies, true, now)), nil
 	case "collection_adopted":
 		return int64(pets.CollectedCount(list, a.RefSpecies, false, now)), nil
+	case "species_collection_adult":
+		return int64(pets.FullyCollectedSpecies(list, true, now)), nil
+	case "species_collection_adopted":
+		return int64(pets.FullyCollectedSpecies(list, false, now)), nil
 	}
 	return 0, fmt.Errorf("未知条件类型 %q", a.ConditionType)
 }
@@ -218,10 +234,11 @@ func validAchievementTitle(s string) (string, bool) {
 	return title, true
 }
 
-// isConditionType 是否五种条件类型之一（标识符逐字，设计文档 §7）。
+// isConditionType 是否七种条件类型之一（标识符逐字，设计文档 §7）。
 func isConditionType(t string) bool {
 	switch t {
-	case "item_count", "adult_pets", "total_earn_points", "collection_adult", "collection_adopted":
+	case "item_count", "adult_pets", "total_earn_points", "collection_adult", "collection_adopted",
+		"species_collection_adult", "species_collection_adopted":
 		return true
 	}
 	return false
@@ -232,12 +249,18 @@ func isCollectionType(t string) bool {
 	return t == "collection_adult" || t == "collection_adopted"
 }
 
-// award 一次新达成的奖励。
+// isSpeciesCollectionType 是否跨物种「集齐 N 个物种」类。
+func isSpeciesCollectionType(t string) bool {
+	return t == "species_collection_adult" || t == "species_collection_adopted"
+}
+
+// award 一次新达成的奖励。Summary 是达成条件的说明（发奖时的快照），庆祝弹窗用。
 type award struct {
 	AchievementID int64  `json:"achievementId"`
 	Title         string `json:"title"`
 	RewardPoints  int64  `json:"rewardPoints"`
 	AchievedAt    int64  `json:"achievedAt"`
+	Summary       string `json:"summary"`
 }
 
 // settle 结算一个孩子：对每个启用中且未达成的成就算当前值，达标即发奖（一次性）。
@@ -322,6 +345,7 @@ func (s *achievementService) settle(familyID, childID int64, now int64) ([]award
 		})
 		awards = append(awards, award{
 			AchievementID: a.ID, Title: a.Title, RewardPoints: a.RewardPoints, AchievedAt: now,
+			Summary: summaryOf(a),
 		})
 	}
 	acct.Unlock()
@@ -382,10 +406,12 @@ func (s *server) handleAchievementCreate(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_species", "该条件类型不带目标物种")
 		return
 	}
-	// N：基础三类 1..1,000,000；收集两类 1..该物种图鉴格数
+	// N：基础三类 1..1,000,000；收集两类 1..该物种图鉴格数；跨物种两类 1..物种数
 	maxN := int64(1000000)
 	if isCollectionType(body.ConditionType) {
 		maxN = int64(pets.SpeciesTotal(body.RefSpecies))
+	} else if isSpeciesCollectionType(body.ConditionType) {
+		maxN = int64(len(pets.Catalog()))
 	}
 	if body.ConditionValue < 1 || body.ConditionValue > maxN {
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_condition_value", "数值超出允许范围")
@@ -501,10 +527,12 @@ func (s *server) handleAchievementUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if body.ConditionValue != nil {
-		// N 上限随（不可改的）条件类型而定：基础三类 1..1,000,000；收集两类 1..该物种图鉴格数
+		// N 上限随（不可改的）条件类型而定：基础三类 1..1,000,000；收集两类 1..该物种图鉴格数；跨物种两类 1..物种数
 		maxN := int64(1000000)
 		if isCollectionType(cur.ConditionType) {
 			maxN = int64(pets.SpeciesTotal(cur.RefSpecies))
+		} else if isSpeciesCollectionType(cur.ConditionType) {
+			maxN = int64(len(pets.Catalog()))
 		}
 		if *body.ConditionValue < 1 || *body.ConditionValue > maxN {
 			writeErr(w, http.StatusUnprocessableEntity, "invalid_condition_value", "数值超出允许范围")
