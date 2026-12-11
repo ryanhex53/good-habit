@@ -111,6 +111,7 @@ func TestAchievementCRUD(t *testing.T) {
 		{map[string]any{"title": "猫格5", "conditionType": "collection_adopted", "conditionValue": 5, "refSpecies": "cat", "rewardPoints": 1}, "集齐小猫的 5 种（领养到即算）"},
 		{map[string]any{"title": "多种", "conditionType": "species_collection_adopted", "conditionValue": 4, "rewardPoints": 1}, "集齐全部 4 个物种的图鉴（领养到即算）"},
 		{map[string]any{"title": "多种2", "conditionType": "species_collection_adult", "conditionValue": 2, "rewardPoints": 1}, "集齐任意 2 个物种的图鉴（养到成年）"},
+		{map[string]any{"title": "领", "conditionType": "adopted_pets", "conditionValue": 3, "rewardPoints": 1}, "领养 3 只"},
 	} {
 		if got := mkAchievement(t, h, pc, c.body).Summary; got != c.want {
 			t.Errorf("summary = %q, want %q", got, c.want)
@@ -163,6 +164,8 @@ func TestAchievementValidation(t *testing.T) {
 		{"集齐数超物种格数", body(map[string]any{"conditionType": "collection_adopted", "refSpecies": "chicken", "conditionValue": 4}), "invalid_condition_value"},
 		{"跨物种类带物种", body(map[string]any{"conditionType": "species_collection_adopted", "refSpecies": "chicken"}), "invalid_species"},
 		{"跨物种数超物种数", body(map[string]any{"conditionType": "species_collection_adult", "conditionValue": 5}), "invalid_condition_value"},
+		{"领养宠物类带物种", body(map[string]any{"conditionType": "adopted_pets", "refSpecies": "chicken"}), "invalid_species"},
+		{"领养数超上限", body(map[string]any{"conditionType": "adopted_pets", "conditionValue": 1000001}), "invalid_condition_value"},
 		{"目标积分项已停用", body(map[string]any{"conditionType": "item_count", "refRewardItemId": off.ID}), "item_inactive"},
 	} {
 		rr := doJSON(h, "POST", "/api/achievements", c.body, pc)
@@ -517,6 +520,73 @@ func TestAchievementSettleSpeciesCollection(t *testing.T) {
 		t.Fatalf("第三轮 = %+v, want %d", resp.NewlyAchieved, achA.ID)
 	}
 	assertLedgerChain(t, deps.DBs, child.ID)
+}
+
+func TestAchievementSettleAdoptedPets(t *testing.T) {
+	deps, svc := newPetDeps(t)
+	h := New(deps)
+	p := regParent(t, svc, "achadopt")
+	pc := parentCookie(p.Token)
+	child := mkChild(t, h, pc, "achadoptkid", "娃")
+	kc := loginAs(t, h, "achadoptkid", "password8")
+	ach := mkAchievement(t, h, pc, map[string]any{"title": "铲屎官", "conditionType": "adopted_pets", "conditionValue": 3, "rewardPoints": 5})
+	// 对照组：同轮结算里都不该达成（没有成年；小鸡只开出 1 个格）
+	mkAchievement(t, h, pc, map[string]any{"title": "成年", "conditionType": "adult_pets", "conditionValue": 1, "rewardPoints": 2})
+	mkAchievement(t, h, pc, map[string]any{"title": "鸡格", "conditionType": "collection_adopted", "conditionValue": 2, "refSpecies": "chicken", "rewardPoints": 3})
+
+	progressOf := func() achChild {
+		t.Helper()
+		for _, a := range listAchievements(t, h, pc).Achievements {
+			if a.ID != ach.ID {
+				continue
+			}
+			for _, c := range a.Children {
+				if c.ChildID == child.ID {
+					return c
+				}
+			}
+		}
+		t.Fatalf("列表里没有成就 %d 对孩子 %d 的进度", ach.ID, child.ID)
+		return achChild{}
+	}
+
+	// 第一轮：没有宠物（懒创建的零值账户，Pets 为 nil）→ 0/3，不发奖、不崩
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 0 {
+		t.Fatalf("没有宠物不应发奖: %+v", resp.NewlyAchieved)
+	}
+	if c := progressOf(); c.Progress != 0 || c.AchievedAt != nil {
+		t.Fatalf("没有宠物时的进度 = %+v, want 0 未达成", c)
+	}
+
+	// 第二轮：小鸡、小鸭各一只幼崽 → 跨物种合计 2/3，仍不发奖
+	addPet(deps, child.ID, "chicken", "yellow", "common", 0)
+	addPet(deps, child.ID, "duck", "yellow", "common", 0)
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 0 {
+		t.Fatalf("两只不应发奖: %+v", resp.NewlyAchieved)
+	}
+	if c := progressOf(); c.Progress != 2 || c.AchievedAt != nil {
+		t.Fatalf("两只时的进度 = %+v, want 2 未达成", c)
+	}
+
+	// 第三轮：再领一只同格的小鸡幼崽 → 满 3 只，达成；对照组两个都不达成
+	addPet(deps, child.ID, "chicken", "yellow", "common", 0)
+	resp := settle(t, h, kc)
+	if len(resp.NewlyAchieved) != 1 || resp.NewlyAchieved[0].AchievementID != ach.ID ||
+		resp.NewlyAchieved[0].Summary != "领养 3 只" {
+		t.Fatalf("第三轮 = %+v, want 只有 %d", resp.NewlyAchieved, ach.ID)
+	}
+	if got := deps.Store.Child(child.ID).Bal(); got != 5 {
+		t.Errorf("余额 = %d, want 5", got)
+	}
+	if c := progressOf(); c.Progress != 3 || c.AchievedAt == nil {
+		t.Errorf("达成后的进度 = %+v, want 3 已达成", c)
+	}
+	assertLedgerChain(t, deps.DBs, child.ID)
+
+	// 再结算：不重发
+	if resp := settle(t, h, kc); len(resp.NewlyAchieved) != 0 {
+		t.Errorf("重复结算不应再发奖: %+v", resp.NewlyAchieved)
+	}
 }
 
 func TestAchievementSettleConcurrent(t *testing.T) {

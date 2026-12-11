@@ -7,7 +7,7 @@ CREATE TABLE achievements (
   family_id INTEGER NOT NULL REFERENCES families(id),
   title TEXT NOT NULL,
   condition_type TEXT NOT NULL CHECK (condition_type IN
-    ('item_count','adult_pets','total_earn_points','collection_adult','collection_adopted',
+    ('item_count','adult_pets','adopted_pets','total_earn_points','collection_adult','collection_adopted',
      'species_collection_adult','species_collection_adopted')),
   condition_value INTEGER NOT NULL CHECK (condition_value > 0),
   ref_reward_item_id INTEGER REFERENCES reward_items(id),  -- 仅 item_count

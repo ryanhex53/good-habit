@@ -65,6 +65,8 @@ func summaryOf(a store.Achievement) string {
 		return fmt.Sprintf("累计获得「%s」%d 次", a.RefRewardItemTitle, a.ConditionValue)
 	case "adult_pets":
 		return fmt.Sprintf("养到成年 %d 只", a.ConditionValue)
+	case "adopted_pets":
+		return fmt.Sprintf("领养 %d 只", a.ConditionValue)
 	case "total_earn_points":
 		return fmt.Sprintf("累计得分 %d 分", a.ConditionValue)
 	case "collection_adult", "collection_adopted":
@@ -147,6 +149,8 @@ func (s *achievementService) metric(a store.Achievement, childID int64, list []p
 		return sum, nil
 	case "adult_pets":
 		return int64(pets.AdultCount(list, now)), nil
+	case "adopted_pets":
+		return int64(len(list)), nil
 	case "collection_adult":
 		return int64(pets.CollectedCount(list, a.RefSpecies, true, now)), nil
 	case "collection_adopted":
@@ -234,10 +238,10 @@ func validAchievementTitle(s string) (string, bool) {
 	return title, true
 }
 
-// isConditionType 是否七种条件类型之一（标识符逐字，设计文档 §7）。
+// isConditionType 是否八种条件类型之一（标识符逐字，设计文档 §7）。
 func isConditionType(t string) bool {
 	switch t {
-	case "item_count", "adult_pets", "total_earn_points", "collection_adult", "collection_adopted",
+	case "item_count", "adult_pets", "adopted_pets", "total_earn_points", "collection_adult", "collection_adopted",
 		"species_collection_adult", "species_collection_adopted":
 		return true
 	}
@@ -406,7 +410,7 @@ func (s *server) handleAchievementCreate(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusUnprocessableEntity, "invalid_species", "该条件类型不带目标物种")
 		return
 	}
-	// N：基础三类 1..1,000,000；收集两类 1..该物种图鉴格数；跨物种两类 1..物种数
+	// N：基础四类 1..1,000,000；收集两类 1..该物种图鉴格数；跨物种两类 1..物种数
 	maxN := int64(1000000)
 	if isCollectionType(body.ConditionType) {
 		maxN = int64(pets.SpeciesTotal(body.RefSpecies))
@@ -527,7 +531,7 @@ func (s *server) handleAchievementUpdate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	if body.ConditionValue != nil {
-		// N 上限随（不可改的）条件类型而定：基础三类 1..1,000,000；收集两类 1..该物种图鉴格数；跨物种两类 1..物种数
+		// N 上限随（不可改的）条件类型而定：基础四类 1..1,000,000；收集两类 1..该物种图鉴格数；跨物种两类 1..物种数
 		maxN := int64(1000000)
 		if isCollectionType(cur.ConditionType) {
 			maxN = int64(pets.SpeciesTotal(cur.RefSpecies))
