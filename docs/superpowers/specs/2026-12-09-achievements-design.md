@@ -10,7 +10,7 @@
 | # | 决策 | 来源 |
 |---|------|------|
 | D1 | 家长可配置成就：名称、达成条件、奖励积分 | 原始需求 |
-| D2 | 条件类型：指定积分项累计获得 N 次；成年宠物 ≥ N；累计得分 ≥ N 分。另加「图鉴收集」两类，见 D8；再加班「跨物种集齐 N 个物种」，见 D13 | 2026-12-09 检查点；2026-12-10 追加 |
+| D2 | 条件类型：指定积分项累计获得 N 次；成年宠物 ≥ N；累计得分 ≥ N 分。另加「图鉴收集」两类，见 D8；再加「跨物种集齐 N 个物种」，见 D13；再加「领养宠物 ≥ N」，见 D14 | 2026-12-09 检查点；2026-12-10 / 12-11 追加 |
 | D3 | 达成时机 = 打开页面时结算（惰性）；不做后台定时扫描、不做推送 | 2026-12-09 检查点 |
 | D4 | 管理入口 = 家长导航新增「成就」页，照积分项页样式 | 2026-12-09 检查点 |
 | D5 | 孩子端反馈 = 🎉 庆祝弹窗（带「收下」按钮；2026-12-10 由 toast 改定）；不做孩子端成就查看页（原始需求："省去另外增加成就的查看界面"） | 2026-12-09 检查点 |
@@ -22,6 +22,7 @@
 | D11 | 礼花形态：双侧礼炮——彩色碎片从屏幕左下、右下两角同时向中上方喷出（由小变大），升到半空后自由飘落、覆盖全屏，约 3 秒 | 2026-12-09 第二轮讨论；2026-12-10 用户上手验收后由「屏幕中央偏上单点喷发」改定；同日决定不检查系统「减少动态效果」，一律播放（家庭设备常关系统动画） |
 | D12 | 领养抽取保底：某物种图鉴没集齐前，不出该孩子已有的「品种·毛色」；集齐后恢复完全随机 | 2026-12-09 第三轮讨论 |
 | D13 | 「集齐多个物种」= 新增两个跨物种条件类型 `species_collection_adult` / `species_collection_adopted`：N = 要求集齐的物种个数（1..4），每个物种各自的图鉴全部集齐才算 1 个；不指定单一物种 | 2026-12-10 用户上手验收后追加 |
+| D14 | 「领养宠物」= 新增基础条件类型 `adopted_pets`：N = 要求领养的宠物只数（1..1,000,000）；按只数计，不看阶段、不分物种 / 品种 / 毛色、同一「品种·毛色」格有两只算两只；不指定物种 | 2026-12-11 用户提出 |
 
 ## 1. 意图
 
@@ -31,7 +32,7 @@
 
 **目标**
 1. 家长可创建、编辑、停用、删除（软删）成就。创建时定全部字段：名称、条件类型、数值 N、（积分项类）目标积分项、（收集类）目标物种、奖励积分；创建后可改名称 / N / 奖励 / 启停（条件类型、目标积分项、目标物种不可改，见 4.1）。
-2. 七种条件类型（3 种基础 + 4 种图鉴收集：单物种两档 + 跨物种两档）的自动判定与一次性发奖。
+2. 八种条件类型（4 种基础 + 4 种图鉴收集：单物种两档 + 跨物种两档）的自动判定与一次性发奖。
 3. 达成奖励以新账单 kind `achievement` 入账，余额、balance_after 链、`users.balance = SUM(ledger.delta)` 不变量全部保持。
 4. 「🏆成就」开关筛选两张账单页；BillRow 正确渲染 🏆 行。
 5. 孩子端结算时逐个弹出庆祝弹窗（弹窗 + 礼花，点了「收下」出下一个）。
@@ -64,18 +65,19 @@
 
 - 页面照 `web/src/views/parent/ItemsView.vue` 的形态：顶部内联添加表单 + RowCard 卡片列表 + `useDialogs` 编辑。导航项放进「设置」组（ParentLayout.vue:20-27，与积分项并列）。
 - 添加字段：成就名称、条件类型、数值 N、奖励积分，以及随类型出现的第三项：
-  - 条件类型下拉 7 项：获得积分项 / 成年宠物 / 累计得分 / 集齐图鉴（养到成年）/ 集齐图鉴（领养到即算）/ 集齐多个物种（养到成年）/ 集齐多个物种（领养到即算）。
+  - 条件类型下拉 8 项：获得积分项 / 成年宠物 / 领养宠物 / 累计得分 / 集齐图鉴（养到成年）/ 集齐图鉴（领养到即算）/ 集齐多个物种（养到成年）/ 集齐多个物种（领养到即算）。
   - 「获得积分项」→ 积分项下拉（只列启用中的积分项；`GET /api/reward-items` 返回含停用项，前端过滤）。
   - 「集齐图鉴」两类 → 物种下拉（小鸡 / 小鸭 / 小猫 / 小狗）。N 的上限随物种变化（3 / 3 / 15 / 15），并提供「全部」快捷选择把 N 填成上限。
   - 「集齐多个物种」两类 → 没有物种下拉；N = 要求集齐的物种个数，上限为物种数（当前 4），「全部」把 N 填成物种数。
+  - 「领养宠物」→ 没有附加下拉；N = 要求领养的宠物只数，上限 1,000,000。
 - 校验：`rewardPoints` 沿用积分项口径（items_handlers.go:79-82：1..100000）；成就名称 trim 后 1–30 字——积分项标题现在只校验非空（items_handlers.go:74-78），没有长度规则可继承，而成就名会快照进账单、庆祝卡和管理页 chips，必须限长。
   - `item_count`：`conditionValue` 1..1,000,000，`refRewardItemId` 必填、属于本家族（复用 `owned()` items_handlers.go:309-323）且创建时处于启用中。
-  - `adult_pets` / `total_earn_points`：`conditionValue` 1..1,000,000。
+  - `adult_pets` / `adopted_pets` / `total_earn_points`：`conditionValue` 1..1,000,000。
   - `collection_adult` / `collection_adopted`：`refSpecies` 必填且在目录内；`conditionValue` 1..该物种的「品种 × 毛色」总数（按 `pets.Catalog()` 现算）。目录将来扩充时上限自动跟随，但已有成就的 N 不会自动变大。
   - `species_collection_adult` / `species_collection_adopted`：不带 `refSpecies`（带了 → 422）；`conditionValue` 1..物种数（按 `pets.Catalog()` 现算，当前 4）。
   - 三组字段互斥：`refRewardItemId` 只在 item_count 时非空，`refSpecies` 只在收集类时非空。
 - 可改与不可改：名称、数值 N、奖励积分、启停可编辑；**条件类型、目标积分项、目标物种创建后不可修改**（PATCH 带了且与现值不同 → 422），要换条件就新建一个成就。否则"已达成的孩子"会挂在一个他从未满足过的新条件上，管理页出现无法解释的 ✅。
-- 卡片展示：标题、条件摘要、奖励 +N 分、每个启用中孩子一枚状态 chip：已达成 `✅大宝 12-09`；未达成显示进度；当前值已达标但尚未结算（孩子还没触发过结算）加 `·待结算` 后缀。进度写法随类型：次数类 `二宝 3/10`（min(当前值, N)），单物种收集类 `二宝 已集齐 5/15 种`，跨物种收集类 `二宝 已集齐 2/3 个物种`。条件摘要示例："累计获得「刷牙」10 次" / "养到成年 3 只" / "累计得分 200 分" / "把小鸡的全部 3 种都养到成年"（N 等于总数时）/ "集齐小猫的 5 种（领养到即算）" / "集齐任意 3 个物种的图鉴（养到成年）" / "集齐全部 4 个物种的图鉴（领养到即算）"（N 等于物种数时，无"任意"）。管理页 GET 保持无副作用（决策 C），待结算状态如实呈现。
+- 卡片展示：标题、条件摘要、奖励 +N 分、每个启用中孩子一枚状态 chip：已达成 `✅大宝 12-09`；未达成显示进度；当前值已达标但尚未结算（孩子还没触发过结算）加 `·待结算` 后缀。进度写法随类型：次数类 `二宝 3/10`（min(当前值, N)），单物种收集类 `二宝 已集齐 5/15 种`，跨物种收集类 `二宝 已集齐 2/3 个物种`。条件摘要示例："累计获得「刷牙」10 次" / "养到成年 3 只" / "领养 3 只" / "累计得分 200 分" / "把小鸡的全部 3 种都养到成年"（N 等于总数时）/ "集齐小猫的 5 种（领养到即算）" / "集齐任意 3 个物种的图鉴（养到成年）" / "集齐全部 4 个物种的图鉴（领养到即算）"（N 等于物种数时，无"任意"）。管理页 GET 保持无副作用（决策 C），待结算状态如实呈现。
 - 「不适用」：积分项类成就引用的积分项若限定了适用孩子，范围外的孩子本来就没法记这一项（`item_not_applicable`，earnings_handlers.go:62-65）。这类孩子在历史计数为 0 时 chip 显示「二宝 不适用」，而不是永远的 0/10；有过历史记录的照常显示进度。收集类不涉及。
 - 追溯判定：新建的成就按历史判定——已经满足条件的孩子，下次结算就达成并领奖。
 - 行内操作：编辑（BaseDialog 弹窗：名称 / N / 奖励可改，条件只读展示）、停用/启用（PATCH active）、删除（软删 active=0，照积分项 DELETE）。
@@ -96,6 +98,7 @@
   - `item_count`：`SELECT COUNT(*) FROM ledger WHERE child_id=? AND kind='earn' AND ref_reward_item_id=?`（从流水统计，见 4.1 最后一条）。
   - `total_earn_points`：`SELECT COALESCE(SUM(delta),0) FROM ledger WHERE child_id=? AND kind='earn'`（只算得分项，不含抽奖 / 调整 / 宠物消费，也不含成就奖励本身）。
   - `adult_pets`：对该孩子的宠物逐只 `pets.Derive(st, now).Stage >= 4` 计数（internal/pets/state.go:112,119-120；宠物永不删除，计数无损——pet_handlers 无 delete 路由，server.go:96-102）。
+  - `adopted_pets`：该孩子名下宠物的只数（结算与进度共用的宠物快照 `len(list)`）——不看阶段、不去重、不分物种；同一「品种|毛色」格有两只算两只。宠物永不删除（同上），所以也就是累计领养数。
   - `collection_adult`：该孩子名下该物种的宠物，按「品种|毛色」去重，取此刻派生阶段为成年（Stage == 4）的组合数。同一格养了两只只算一种。
   - `collection_adopted`：同样去重，但不看阶段——这一格调出来过就算。
   - `species_collection_adult`：遍历目录里每个物种，某物种的全部「品种|毛色」格都至少有一只此刻成年的，该物种算集齐 1 个；当前值 = 图鉴完整的物种数。
@@ -233,7 +236,7 @@ settleChild(familyID, childID, now) []Award:
   return awards
 ```
 
-`metric` 对 count / points 类查读连接池，对 `adult_pets` 与两个收集类用上面拷出来的 `pets` 推导。管理页的进度计算复用同一个 `metric`，保证"显示已达标"与"真的会发奖"永远是同一个口径。
+`metric` 对 count / points 类查读连接池，对 `adult_pets` / `adopted_pets` 与各收集类用上面拷出来的 `pets` 推导。管理页的进度计算复用同一个 `metric`，保证"显示已达标"与"真的会发奖"永远是同一个口径。
 
 ### 6.5 HTTP 端点（server.go 注册，照 items_handlers 模式）
 
@@ -252,7 +255,7 @@ settleChild(familyID, childID, now) []Award:
 ```ts
 // types.ts 新增
 type AchievementConditionType =
-  | 'item_count' | 'adult_pets' | 'total_earn_points'
+  | 'item_count' | 'adult_pets' | 'adopted_pets' | 'total_earn_points'
   | 'collection_adult' | 'collection_adopted'
 interface AchievementView {
   id: number
@@ -292,7 +295,7 @@ CREATE TABLE achievements (
   family_id INTEGER NOT NULL REFERENCES families(id),
   title TEXT NOT NULL,
   condition_type TEXT NOT NULL CHECK (condition_type IN
-    ('item_count','adult_pets','total_earn_points','collection_adult','collection_adopted',
+    ('item_count','adult_pets','adopted_pets','total_earn_points','collection_adult','collection_adopted',
      'species_collection_adult','species_collection_adopted')),
   condition_value INTEGER NOT NULL CHECK (condition_value > 0),
   ref_reward_item_id INTEGER REFERENCES reward_items(id),  -- 仅 item_count
@@ -318,7 +321,7 @@ CREATE INDEX idx_achievement_state_child ON achievement_state(child_id);
 
 注意：本项目的 SQLite 连接没有开 `foreign_keys`（db.go:23-44 的连接串里没有这个 pragma），所有 `REFERENCES` 都只是说明性的、不被强制执行——与既有表一致。真正起约束作用的是主键与唯一约束（achievement_state 主键、ledger.uuid），不要依赖外键做任何校验。
 
-跨物种类型直接并入 0005（成就功能尚未上线，没有已部署的旧库需要升级，不为它单列 0006）：0005 的 `condition_type` CHECK 从一开始就包含七种类型。本项目其余迁移文件一旦发布就不再回改；0005 属于上线前的最后一个开发窗口。
+跨物种类型与「领养宠物」直接并入 0005（成就功能尚未上线，没有已部署的旧库需要升级，不为它们单列新迁移）：0005 的 `condition_type` CHECK 从一开始就包含八种类型。本项目其余迁移文件一旦发布就不再回改；0005 属于上线前的最后一个开发窗口。
 
 图鉴构成（决定收集类 N 的上限）：小鸡、小鸭各 1 个品种 × 3 种毛色 = 3 格；小猫、小狗各 5 个品种 × 3 种毛色 = 15 格（internal/pets/catalog.go:67-180）。"全部"就是这 3 / 15 种。按 4.6 的保底规则，从零到全部集齐恰好是 3 次 / 15 次领养（不改规则的话，因为领养时品种与毛色不能挑，平均要 21 次 / 两三百次）。集齐之后再领养的同格宠物照常属于孩子、照常成长，也计入「成年宠物 ≥ N」。
 
@@ -338,11 +341,11 @@ CREATE INDEX idx_achievement_state_child ON achievement_state(child_id);
 - **迁移**：migrate_test 数量 / 表清单更新；0004→0005 升级测试照 TestMigrateFromV3PreservesLedger（migrate_test.go:141-269）——按 0004 列清单铺旧行，升级后逐列核对、旧行 `ref_achievement_id` 为 NULL、`kind='achievement'` 可写、自增 id 续接、非法 kind 被 CHECK 拒。
 - **AchievementOp**：Apply 后 achievement_state + ledger + balance 三处一致；同一 (成就, 孩子) 第二次 Apply 因主键冲突失败、回滚后不产生第二行。（仓库没有"同 UUID 重复 Apply 幂等"的测试口径，不要按那个写。）
 - **判定纯函数**（表驱动，管理页进度与结算共用）：
-  - item_count（含已停用积分项的历史流水）、total_earn_points（只计 earn）、adult_pets（造 pets 行使派生成长 ≥168）。
+  - item_count（含已停用积分项的历史流水）、total_earn_points（只计 earn）、adult_pets（造 pets 行使派生成长 ≥168）、adopted_pets（幼崽也算、跨物种合计、同格两只算两只、没有宠物 = 0）。
   - collection_adult：同一格调了两只只算一种；别的物种不计；刚好成年（168）算、差一点（167）不算。
   - collection_adopted：刚领养的幼崽也算；去重与物种过滤同上。
 - **领养抽取权重**（表驱动）：未集齐时已有格子权重为 0、没领养的格子权重之比等于毛色档位 70 : 25 : 5；恰好集齐后全部恢复 70 : 25 : 5；别的物种、别的孩子的宠物不影响本格权重。端到端：同一孩子连续领养 15 只小猫，图鉴 15 格全亮且无一重复。
-- **校验**：单物种收集类缺物种 / 物种非法 / N 超过该物种总数 → 422；跨物种集齐类带物种 / N 超过物种数 → 422；非收集类带物种 → 422；item_count 缺积分项 → 422；PATCH 改条件类型 / 物种 → 422。
+- **校验**：单物种收集类缺物种 / 物种非法 / N 超过该物种总数 → 422；跨物种集齐类带物种 / N 超过物种数 → 422；领养宠物类带物种 / N 超过 1,000,000 → 422；非收集类带物种 → 422；item_count 缺积分项 → 422；PATCH 改条件类型 / 物种 → 422。
 - **结算 HTTP**：达标 → settle → 发奖一次、余额与账单行正确；再 settle 不重发；并发双 settle 不重发；停用成就不判定；N 调低后可达成；新建成就对已有历史追溯达成；家长调 settle → 403；跨家族成就 404（owned()）；家庭快照未加载时返回空。
 - **对账自愈**：内存标记缺失而 DB 有标记 → settle 只补内存、不发奖、响应为空。
 - **水合**：孩子停用 → 重启 → 恢复启用 → 达成标记仍在，settle 不重发（hydrateChild 覆盖 achievement_state）。
@@ -396,6 +399,7 @@ CREATE INDEX idx_achievement_state_child ON achievement_state(child_id);
 | Z | 领养抽取保底：未集齐前只在该孩子没领养过的格里按毛色档位 70 / 25 / 5 抽，集齐后恢复完全随机；性格不变（见 4.6、6.7） |
 | AA | 领养面板加一行"没集齐时必出新格"的说明 |
 | AB | 跨物种集齐做成两个新条件类型 `species_collection_adult` / `species_collection_adopted`（不扩展现有 `collection_*` 的 refSpecies 语义）：N = 图鉴完整的物种个数，上限 = 物种数；扩目录时上限自动跟随 |
+| AC | 「领养宠物」做成独立的基础条件类型 `adopted_pets`（不扩展 `adult_pets` 的阶段语义，也不复用按格去重的 `collection_*`）：当前值 = 名下宠物只数，不看阶段、不去重、不分物种；N 上限 1,000,000，与另三种基础类型一致 |
 
 ## 评审采纳记录
 
@@ -442,3 +446,9 @@ CREATE INDEX idx_achievement_state_child ON achievement_state(child_id);
 | 3 | 添加成就时「数值」输入框没有和其他输入框水平对齐 | 原因：数值列在输入框下方多了一行「最多 N」，整行是底部对齐，这列更高就把整列顶上去。上限提示挪进标签行（`数值（种） 最多 3`），添加表单与编辑弹窗同步修正；无头浏览器实测各输入框上下沿一致 |
 | 4 | 想设置一个成就「集齐多个物种」，当前只能按物种各建一个 | 新增跨物种条件类型 `species_collection_adult` / `species_collection_adopted`（D13、4.1、4.2、§7、决策 AB）；类型直接并入未上线的 0005，不新增迁移 |
 | 5 | 点「预览庆祝效果」有弹窗但没礼花，点「收下」也没有 | 根因：Windows「动画效果」关闭，Chrome 报告 `prefers-reduced-motion: reduce`，礼花按原设计跳过（弹窗正常）。用户决定礼花一律播放，`confetti.ts` 去掉该检查（D11、4.5、决策 X） |
+
+### 上手验收后修订（2026-12-11，用户提出）
+
+| # | 用户反馈 | 处理 |
+|---|---------|------|
+| 1 | 想设「领养了 N 只宠物（数量不分物种变体）」的成就：现有类型里「集齐图鉴（领养到即算）」按「品种·毛色」去重且绑定单一物种，「成年宠物」只数已成年的，都表达不了 | 新增基础条件类型 `adopted_pets`（D14、4.1、4.2、§7、决策 AC）；类型直接并入未上线的 0005，不新增迁移 |
