@@ -74,7 +74,7 @@ onUnmounted(() => window.removeEventListener('scroll', onScroll))
     <div class="mb-4 flex flex-wrap items-center gap-2">
       <select
         v-model.number="childId"
-        class="select w-full max-w-[240px] text-base max-lg:select-lg"
+        class="select w-full max-w-60 text-base max-lg:select-lg"
         @change="switchChild"
       >
         <option :value="0">全部孩子</option>

@@ -399,7 +399,7 @@ const actions = computed(() => {
         <button
           v-if="pets.length > 0"
           type="button"
-          class="btn btn-ghost btn-sm absolute top-1/2 left-0 -mt-4 max-lg:min-h-11 max-lg:-mt-[22px]"
+          class="btn btn-ghost btn-sm absolute top-1/2 left-0 -mt-4 max-lg:min-h-11 max-lg:-mt-5.5"
           :disabled="busy"
           @click="adopting = false"
         >
@@ -409,7 +409,7 @@ const actions = computed(() => {
         <p class="text-sm text-base-content/60">选一种小动物，毛色和性格开箱才知道</p>
         <button
           type="button"
-          class="btn btn-ghost btn-sm absolute top-1/2 right-0 -mt-4 max-lg:min-h-11 max-lg:-mt-[22px]"
+          class="btn btn-ghost btn-sm absolute top-1/2 right-0 -mt-4 max-lg:min-h-11 max-lg:-mt-5.5"
           :disabled="busy"
           @click="openCollection"
         >
