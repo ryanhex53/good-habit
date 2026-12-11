@@ -242,7 +242,7 @@ export interface OverviewPet {
 
 // ---- 成就（后端 internal/httpapi/achievements_handlers.go 契约）----
 export type AchievementConditionType =
-  | 'item_count' | 'adult_pets' | 'total_earn_points'
+  | 'item_count' | 'adult_pets' | 'adopted_pets' | 'total_earn_points'
   | 'collection_adult' | 'collection_adopted'
   | 'species_collection_adult' | 'species_collection_adopted'
 

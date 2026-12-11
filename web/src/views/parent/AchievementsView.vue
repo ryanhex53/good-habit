@@ -21,6 +21,7 @@ import type {
 const CONDITIONS: { key: AchievementConditionType; label: string; unit: string }[] = [
   { key: 'item_count', label: '获得积分项', unit: '次' },
   { key: 'adult_pets', label: '成年宠物', unit: '只' },
+  { key: 'adopted_pets', label: '领养宠物', unit: '只' },
   { key: 'total_earn_points', label: '累计得分', unit: '分' },
   { key: 'collection_adult', label: '集齐图鉴（养到成年）', unit: '种' },
   { key: 'collection_adopted', label: '集齐图鉴（领养到即算）', unit: '种' },
