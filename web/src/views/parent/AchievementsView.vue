@@ -160,7 +160,7 @@ function chipText(a: AchievementView, c: AchievementChildProgress): string {
   const name = children.value.find((x) => x.id === c.childId)?.displayName ?? ''
   if (c.achievedAt !== null) {
     const d = new Date(c.achievedAt)
-    return `✅${name} ${d.getMonth() + 1}/${d.getDate()}`
+    return `✅${name} ${d.getMonth() + 1}月${d.getDate()}日`
   }
   if (!c.applicable && c.progress === 0) return `${name} 不适用`
   const progress = a.conditionType.startsWith('species_collection_')

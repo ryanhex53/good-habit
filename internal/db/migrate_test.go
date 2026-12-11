@@ -39,8 +39,8 @@ func TestMigrateIdempotent(t *testing.T) {
 	if err := dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil {
 		t.Fatalf("查 schema_migrations: %v", err)
 	}
-	if n != 5 {
-		t.Errorf("schema_migrations 行数 = %d, want 5", n)
+	if n != 6 {
+		t.Errorf("schema_migrations 行数 = %d, want 6", n)
 	}
 }
 
@@ -59,8 +59,8 @@ func TestMigrateFromV1(t *testing.T) {
 	}
 	var n int64
 	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 5 {
-		t.Errorf("schema_migrations 行数 = %d, want 5", n)
+	if n != 6 {
+		t.Errorf("schema_migrations 行数 = %d, want 6", n)
 	}
 	var name string
 	if err := dbs.Read.QueryRow(
@@ -112,8 +112,8 @@ func TestMigrateFromV2AddsUserAgent(t *testing.T) {
 	}
 	var n int64
 	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 5 {
-		t.Errorf("schema_migrations 行数 = %d, want 5", n)
+	if n != 6 {
+		t.Errorf("schema_migrations 行数 = %d, want 6", n)
 	}
 	var typ string
 	var notnull int
@@ -192,8 +192,8 @@ func TestMigrateFromV3PreservesLedger(t *testing.T) {
 	if err := dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil {
 		t.Fatalf("查 schema_migrations: %v", err)
 	}
-	if n != 5 {
-		t.Errorf("schema_migrations 行数 = %d, want 5", n)
+	if n != 6 {
+		t.Errorf("schema_migrations 行数 = %d, want 6", n)
 	}
 
 	// 旧行逐列核对：迁移只重建表，不改写历史
@@ -311,8 +311,8 @@ func TestMigrateFromV4PreservesLedger(t *testing.T) {
 	}
 	var n int64
 	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 5 {
-		t.Errorf("schema_migrations 行数 = %d, want 5", n)
+	if n != 6 {
+		t.Errorf("schema_migrations 行数 = %d, want 6", n)
 	}
 	var uuid, kind, petAct, note, ua string
 	var refAch sql.NullInt64
@@ -341,6 +341,160 @@ func TestMigrateFromV4PreservesLedger(t *testing.T) {
 	}
 	if newID != 2 {
 		t.Errorf("新行 id = %d, want 2（自增应从旧行最大值续接）", newID)
+	}
+}
+
+// TestMigrateFromV5PreservesAchievements：停在 0005 的库（成就已建、有的已达成、账单里有引用成就的 🏆 行）
+// 升级到 0006 时 achievements 整表重建——旧行逐列不变、id 不变（achievement_state 与 ledger.ref_achievement_id
+// 靠 id 关联），自增从旧的最大 id 续接；「领养宠物」从此可写，非法类型仍被拒，临时表不残留。
+func TestMigrateFromV5PreservesAchievements(t *testing.T) {
+	dbs := open(t)
+	old := fstest.MapFS{}
+	for _, name := range []string{
+		"0001_init.sql", "0002_reward_item_children.sql", "0003_ledger_user_agent.sql", "0004_pets.sql",
+		"0005_achievements.sql",
+	} {
+		b, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			t.Fatalf("读 %s: %v", name, err)
+		}
+		old[name] = &fstest.MapFile{Data: b}
+	}
+	if err := dbs.Migrate(old); err != nil {
+		t.Fatalf("迁到 0005: %v", err)
+	}
+	now := int64(1730000000000)
+	var fid, cid int64
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO families (name, created_at) VALUES ('老家', ?)`, now)
+		if err != nil {
+			return err
+		}
+		fid, _ = res.LastInsertId()
+		res, err = tx.Exec(`INSERT INTO users (family_id, role, username, password_hash, display_name, created_at)
+			VALUES (?, 'child', 'oldkid', 'x', '老娃', ?)`, fid, now)
+		if err != nil {
+			return err
+		}
+		cid, _ = res.LastInsertId()
+		_, err = tx.Exec(`INSERT INTO achievements (family_id, title, condition_type, condition_value, ref_species, reward_points, active, created_at)
+			VALUES (?, '成年', 'adult_pets', 1, NULL, 5, 1, ?),
+			       (?, '鸡格', 'collection_adopted', 2, 'chicken', 3, 0, ?),
+			       (?, '多物种', 'species_collection_adult', 1, NULL, 7, 1, ?)`, fid, now, fid, now, fid, now)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO achievement_state (achievement_id, child_id, achieved_at) VALUES (1, ?, ?)`, cid, now)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, ref_achievement_id, note, created_at)
+			VALUES ('old-ach', ?, ?, 5, 5, 'achievement', 1, '达成成就「成年」', ?)`, fid, cid, now)
+		return err
+	}); err != nil {
+		t.Fatalf("铺旧行: %v", err)
+	}
+	// 升级前：0005 的 CHECK 还不认「领养宠物」
+	err := dbs.WithTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO achievements (family_id, title, condition_type, condition_value, reward_points, created_at)
+			VALUES (?, 'x', 'adopted_pets', 1, 1, ?)`, fid, now)
+		return err
+	})
+	if err == nil {
+		t.Fatalf("0005 不应接受 adopted_pets")
+	}
+
+	if err := dbs.Migrate(migrations.FS); err != nil {
+		t.Fatalf("升级到 0006: %v", err)
+	}
+	var n int64
+	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
+	if n != 6 {
+		t.Errorf("schema_migrations 行数 = %d, want 6", n)
+	}
+
+	type achRow struct {
+		id, value, reward, active, createdAt int64
+		title, ctype, species                string
+	}
+	rows, err := dbs.Read.Query(`SELECT id, title, condition_type, condition_value, ref_species, reward_points, active, created_at
+		FROM achievements ORDER BY id`)
+	if err != nil {
+		t.Fatalf("读 achievements: %v", err)
+	}
+	var got []achRow
+	for rows.Next() {
+		var r achRow
+		var species sql.NullString
+		if err := rows.Scan(&r.id, &r.title, &r.ctype, &r.value, &species, &r.reward, &r.active, &r.createdAt); err != nil {
+			t.Fatalf("扫 achievements: %v", err)
+		}
+		r.species = species.String
+		got = append(got, r)
+	}
+	rows.Close()
+	want := []achRow{
+		{1, 1, 5, 1, now, "成年", "adult_pets", ""},
+		{2, 2, 3, 0, now, "鸡格", "collection_adopted", "chicken"},
+		{3, 1, 7, 1, now, "多物种", "species_collection_adult", ""},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("achievements 行数 = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("第 %d 行 = %+v, want %+v", i+1, got[i], want[i])
+		}
+	}
+
+	var stateChild, stateAt int64
+	if err := dbs.Read.QueryRow(`SELECT child_id, achieved_at FROM achievement_state WHERE achievement_id = 1`).
+		Scan(&stateChild, &stateAt); err != nil {
+		t.Fatalf("读 achievement_state: %v", err)
+	}
+	if stateChild != cid || stateAt != now {
+		t.Errorf("achievement_state 被改写: %d %d, want %d %d", stateChild, stateAt, cid, now)
+	}
+	var refAch sql.NullInt64
+	if err := dbs.Read.QueryRow(`SELECT ref_achievement_id FROM ledger WHERE uuid = 'old-ach'`).Scan(&refAch); err != nil {
+		t.Fatalf("读 ledger: %v", err)
+	}
+	if !refAch.Valid || refAch.Int64 != 1 {
+		t.Errorf("ledger.ref_achievement_id = %v, want 1", refAch)
+	}
+
+	var newID int64
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		res, err := tx.Exec(`INSERT INTO achievements (family_id, title, condition_type, condition_value, reward_points, created_at)
+			VALUES (?, '铲屎官', 'adopted_pets', 3, 9, ?)`, fid, now)
+		if err != nil {
+			return err
+		}
+		newID, err = res.LastInsertId()
+		return err
+	}); err != nil {
+		t.Fatalf("插入 adopted_pets 行: %v", err)
+	}
+	if newID != 4 {
+		t.Errorf("新行 id = %d, want 4（自增应从旧行最大值续接）", newID)
+	}
+	if err := dbs.WithTx(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO achievements (family_id, title, condition_type, condition_value, reward_points, created_at)
+			VALUES (?, 'x', 'bogus', 1, 1, ?)`, fid, now)
+		return err
+	}); err == nil {
+		t.Errorf("非法条件类型应被 CHECK 拒绝")
+	}
+
+	var idx string
+	if err := dbs.Read.QueryRow(`SELECT name FROM sqlite_master WHERE type='index' AND name='idx_achievements_family'`).
+		Scan(&idx); err != nil {
+		t.Errorf("idx_achievements_family 应已重建: %v", err)
+	}
+	var leftover int64
+	dbs.Read.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name='achievements_new'`).Scan(&leftover)
+	if leftover != 0 {
+		t.Errorf("临时表 achievements_new 应已改名，残留 %d 个", leftover)
 	}
 }
 
