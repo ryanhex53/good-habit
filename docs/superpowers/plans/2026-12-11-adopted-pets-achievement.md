@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **修订（2026-12-11，执行后）**：用户指出 0005 已经应用，已应用的迁移不能回改。本计划里「并入 0005、不新建迁移」的约束（Global Constraints、Review Focus 最后一条、Task 1 Step 3）随之作废——0005 已恢复成已应用的文本，新类型改由 `migrations/0006_adopted_pets.sql` 带来，见 `2026-12-11-adopted-pets-migration.md`。
+
 **Goal:** 在成就系统上新增基础条件类型「领养宠物」（`adopted_pets`）：孩子名下宠物满 N 只即达成，按只数计、不看阶段、不分物种 / 品种 / 毛色、同一格重复也计。
 
 **Architecture:** 后端加一个与 `adult_pets` 并列的基础条件类型：标识符 `adopted_pets`，不带积分项 / 物种引用，当前值 = 结算与进度共用的宠物快照长度 `len(list)`；类型直接并入**尚未上线**的 `migrations/0005_achievements.sql` 的 CHECK（不需要新迁移）。前端只在条件下拉加一项——N 上限、编辑弹窗、进度 chip 都落在既有的「其余类型」分支上，逻辑不动。

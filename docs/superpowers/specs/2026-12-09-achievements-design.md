@@ -182,6 +182,7 @@
 2. `CREATE TABLE achievement_state`（复合主键）+ `CREATE INDEX idx_achievement_state_child(child_id)`（水合与发奖前对账都按孩子查）。
 3. ledger 表重建：照 `0004_pets.sql:29-49` 的完整先例（新表 → `INSERT...SELECT` 显式列清单 → DROP → RENAME → 重建两个索引）。变更点：CHECK 加入 `'achievement'`；新列 `ref_achievement_id INTEGER`（旧行为 NULL）。`sqlite_sequence` 随显式 id 插入延续，`before` 游标存活（0004 的 TestMigrateFromV3PreservesLedger 验证过同一机制）。
 4. 同步改 `internal/db/migrate_test.go`：硬编码迁移数 4→5（:42,:62,:115,:195）与表清单（:16-19）。
+5. `migrations/0006_adopted_pets.sql`（2026-12-11 追加）：0005 已经应用，已应用的迁移不再回改，所以由新迁移重建 `achievements` 表——同样的四步（新表 → `INSERT...SELECT` 显式列清单 → DROP → RENAME）之后重建 `idx_achievements_family`。列与 0005 逐字一致，只有 `condition_type` 的 CHECK 多一个 `'adopted_pets'`。id 原样搬运：`achievement_state.achievement_id` 与 `ledger.ref_achievement_id` 按名字引用本表，重建后仍指向同一行；自增从旧的最大 id 续接。连接没开 `foreign_keys`（见 §7），DROP 不会被子表行拦下。`migrate_test.go`：硬编码迁移数 5→6，新增 `TestMigrateFromV5PreservesAchievements`。
 
 ### 6.3 账本操作 `ledger.AchievementOp`
 
@@ -290,6 +291,7 @@ interface SettleResp {
 ## 7. 数据模型（DDL 摘要）
 
 ```sql
+-- 成就表最终形态：0005 建表（七种类型），0006 重建后 CHECK 含 adopted_pets；下面是重建后的定义
 CREATE TABLE achievements (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   family_id INTEGER NOT NULL REFERENCES families(id),
@@ -321,7 +323,7 @@ CREATE INDEX idx_achievement_state_child ON achievement_state(child_id);
 
 注意：本项目的 SQLite 连接没有开 `foreign_keys`（db.go:23-44 的连接串里没有这个 pragma），所有 `REFERENCES` 都只是说明性的、不被强制执行——与既有表一致。真正起约束作用的是主键与唯一约束（achievement_state 主键、ledger.uuid），不要依赖外键做任何校验。
 
-跨物种类型与「领养宠物」直接并入 0005（成就功能尚未上线，没有已部署的旧库需要升级，不为它们单列新迁移）：0005 的 `condition_type` CHECK 从一开始就包含八种类型。本项目其余迁移文件一旦发布就不再回改；0005 属于上线前的最后一个开发窗口。
+跨物种类型并入 0005（并入当时 0005 尚未应用）。「领养宠物」不回改 0005：2026-12-11 用户指出 0005 已经应用，已应用的迁移文件不再回改，所以由 `migrations/0006_adopted_pets.sql` 重建 `achievements` 表，把 `condition_type` 的 CHECK 扩为八种（§6.2）。**已知限制**：2026-12-10 的中间版本曾有过一个同版本号的 0006（跨物种类型，后并入 0005）；迁移器只按版本号判断是否已应用，`schema_migrations` 里已经记录版本 6 的库会跳过新的 0006，这类库要重建才能新建「领养宠物」成就（用户 2026-12-11 选择保持序号连续、接受这一点）。
 
 图鉴构成（决定收集类 N 的上限）：小鸡、小鸭各 1 个品种 × 3 种毛色 = 3 格；小猫、小狗各 5 个品种 × 3 种毛色 = 15 格（internal/pets/catalog.go:67-180）。"全部"就是这 3 / 15 种。按 4.6 的保底规则，从零到全部集齐恰好是 3 次 / 15 次领养（不改规则的话，因为领养时品种与毛色不能挑，平均要 21 次 / 两三百次）。集齐之后再领养的同格宠物照常属于孩子、照常成长，也计入「成年宠物 ≥ N」。
 
@@ -338,7 +340,7 @@ CREATE INDEX idx_achievement_state_child ON achievement_state(child_id);
 
 ## 9. 测试策略（照 README:93-96，真 SQLite、无 mock）
 
-- **迁移**：migrate_test 数量 / 表清单更新；0004→0005 升级测试照 TestMigrateFromV3PreservesLedger（migrate_test.go:141-269）——按 0004 列清单铺旧行，升级后逐列核对、旧行 `ref_achievement_id` 为 NULL、`kind='achievement'` 可写、自增 id 续接、非法 kind 被 CHECK 拒。
+- **迁移**：migrate_test 数量 / 表清单更新；0004→0005 升级测试照 TestMigrateFromV3PreservesLedger（migrate_test.go:141-269）——按 0004 列清单铺旧行，升级后逐列核对、旧行 `ref_achievement_id` 为 NULL、`kind='achievement'` 可写、自增 id 续接、非法 kind 被 CHECK 拒。0005→0006 升级测试（TestMigrateFromV5PreservesAchievements）同理：铺成就行、达成记录与引用成就的 🏆 账单行，升级后逐列不变、id 不变、引用仍指向同一行，`adopted_pets` 可写且自增续接，非法类型仍被拒。
 - **AchievementOp**：Apply 后 achievement_state + ledger + balance 三处一致；同一 (成就, 孩子) 第二次 Apply 因主键冲突失败、回滚后不产生第二行。（仓库没有"同 UUID 重复 Apply 幂等"的测试口径，不要按那个写。）
 - **判定纯函数**（表驱动，管理页进度与结算共用）：
   - item_count（含已停用积分项的历史流水）、total_earn_points（只计 earn）、adult_pets（造 pets 行使派生成长 ≥168）、adopted_pets（幼崽也算、跨物种合计、同格两只算两只、没有宠物 = 0）。
@@ -400,6 +402,7 @@ CREATE INDEX idx_achievement_state_child ON achievement_state(child_id);
 | AA | 领养面板加一行"没集齐时必出新格"的说明 |
 | AB | 跨物种集齐做成两个新条件类型 `species_collection_adult` / `species_collection_adopted`（不扩展现有 `collection_*` 的 refSpecies 语义）：N = 图鉴完整的物种个数，上限 = 物种数；扩目录时上限自动跟随 |
 | AC | 「领养宠物」做成独立的基础条件类型 `adopted_pets`（不扩展 `adult_pets` 的阶段语义，也不复用按格去重的 `collection_*`）：当前值 = 名下宠物只数，不看阶段、不去重、不分物种；N 上限 1,000,000，与另三种基础类型一致 |
+| AD | 「领养宠物」不回改已应用的 0005，改由新迁移 `0006_adopted_pets.sql` 重建 `achievements` 表加进 CHECK（2026-12-11 用户更正：0005 已经应用）。编号取 0006 以保持序号连续，代价是记录过 2026-12-10 中间版 0006 的库会跳过它、需重建 |
 
 ## 评审采纳记录
 
@@ -451,4 +454,5 @@ CREATE INDEX idx_achievement_state_child ON achievement_state(child_id);
 
 | # | 用户反馈 | 处理 |
 |---|---------|------|
-| 1 | 想设「领养了 N 只宠物（数量不分物种变体）」的成就：现有类型里「集齐图鉴（领养到即算）」按「品种·毛色」去重且绑定单一物种，「成年宠物」只数已成年的，都表达不了 | 新增基础条件类型 `adopted_pets`（D14、4.1、4.2、§7、决策 AC）；类型直接并入未上线的 0005，不新增迁移 |
+| 1 | 想设「领养了 N 只宠物（数量不分物种变体）」的成就：现有类型里「集齐图鉴（领养到即算）」按「品种·毛色」去重且绑定单一物种，「成年宠物」只数已成年的，都表达不了 | 新增基础条件类型 `adopted_pets`（D14、4.1、4.2、§7、决策 AC）；类型直接并入未上线的 0005，不新增迁移（迁移方式已被同日 #2 取代） |
+| 2 | 「需要有新的 migration，0005 已经应用」 | 0005 恢复成已应用的文本（七种类型）；新增 `0006_adopted_pets.sql` 重建 `achievements` 表把 `adopted_pets` 加进 CHECK（§6.2、§7、§9、决策 AD）。记录过 2026-12-10 中间版 0006 的库会跳过它，需重建 |
