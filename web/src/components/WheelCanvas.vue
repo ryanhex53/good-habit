@@ -86,11 +86,11 @@ function draw() {
   ctx.strokeStyle = '#e8630a'
   ctx.stroke()
 
-  // 顶部指针（固定，不随转盘旋转）
+  // 顶部指针（固定，不随转盘旋转；尖头朝下指向圆心）
   ctx.beginPath()
-  ctx.moveTo(cx, 6)
-  ctx.lineTo(cx - 13, 34)
-  ctx.lineTo(cx + 13, 34)
+  ctx.moveTo(cx, 32)
+  ctx.lineTo(cx - 13, 4)
+  ctx.lineTo(cx + 13, 4)
   ctx.closePath()
   ctx.fillStyle = '#e8630a'
   ctx.fill()
