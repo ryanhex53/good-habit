@@ -38,6 +38,9 @@ const deltaClass: Record<string, string> = {
   pet: 'text-brand-ink',
   achievement: 'text-success',
 }
+const metaLine = computed(() =>
+  [fmtTime(props.row.createdAt), props.row.actorName, props.row.device].filter(Boolean).join(' · '),
+)
 </script>
 
 <template>
@@ -46,9 +49,7 @@ const deltaClass: Record<string, string> = {
       <span class="shrink-0 text-xl">{{ icon }}</span>
       <div class="min-w-0 flex-1">
         <p class="truncate text-base font-medium">{{ reason }}</p>
-        <p class="text-xs text-base-content/60">
-          {{ fmtTime(row.createdAt) }}<template v-if="row.device">{{ ' · ' + row.device }}</template>
-        </p>
+        <p class="text-xs text-base-content/60">{{ metaLine }}</p>
       </div>
       <div class="shrink-0 text-right">
         <p class="text-lg font-semibold tabular-nums" :class="deltaClass[row.kind]">

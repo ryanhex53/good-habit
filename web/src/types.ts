@@ -38,6 +38,7 @@ export interface LedgerRow {
   mode: string
   note: string
   childName: string // 该行属于哪个孩子（家长端「全部孩子」时显示）
+  actorName: string // 操作人称呼（登记/调整时写入，历史行为空串）
   device: string // 登记时家长设备的短标签（UA 解析），历史行为空串
   petAction: string // 宠物动作 adopt/feed/bath/treat；其余 kind 为空串
 }
@@ -80,6 +81,57 @@ export interface ChildView {
   displayName: string
   balance: number
   active: boolean
+  hasPassword: boolean
+  deviceCount: number
+}
+
+export interface FamilyParent {
+  id: number
+  username: string
+  displayName: string
+  createdAt: number
+  self: boolean
+}
+
+export interface InviteCodeInfo {
+  code: string
+  expiresAt: number
+}
+
+export interface FamilyInfo {
+  id: number
+  name: string
+  hasParentPin: boolean
+  hasChildren: boolean
+  hasItems: boolean
+  hasPrizes: boolean
+  hasAchievements: boolean
+  parents: FamilyParent[]
+  activeInvite: InviteCodeInfo | null
+}
+
+export interface SessionInfo {
+  id: string
+  userId: number
+  userName: string
+  role: 'parent' | 'child'
+  ownerName: string
+  actingAs: string
+  device: string
+  createdAt: number
+  lastSeenAt: number
+  current: boolean
+}
+
+export interface PairCodeResp {
+  code: string
+  expiresAt: number
+}
+
+export interface BootstrapResp {
+  importedItems: number
+  importedPrizes: number
+  importedAchievements: number
 }
 
 // 适用范围：'all' = 所有孩子；number[] = 恰好这些孩子，[] = 指定模式但零选中

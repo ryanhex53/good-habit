@@ -1,12 +1,19 @@
 <script setup lang="ts">
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../session'
+import { useDialogs } from '../composables/useDialogs'
 import BaseIcon from '../components/ui/BaseIcon.vue'
 import ThemeToggle from '../components/ui/ThemeToggle.vue'
+import ExitKidDialog from '../components/ExitKidDialog.vue'
 
 const router = useRouter()
 const route = useRoute()
 const { me, logout } = useSession()
+const dialogs = useDialogs()
+
+const showExitDialog = ref(false)
+const hasSiblings = computed(() => (me.value?.siblings?.length ?? 0) > 1)
 
 const links = [
   { to: '/kid/home', label: '首页', icon: 'home' },
@@ -20,6 +27,13 @@ function isActive(to: string): boolean {
 }
 
 async function doLogout() {
+  const ok = await dialogs.confirm({
+    title: '退出登录',
+    message: '确定退出这台设备的孩子账号吗？退出后需要家长重新配对或输入密码才能进入。',
+    confirmText: '退出登录',
+    tone: 'error',
+  })
+  if (!ok) return
   await logout()
   router.push('/login')
 }
@@ -27,12 +41,22 @@ async function doLogout() {
 
 <template>
   <div class="min-h-dvh bg-base-200">
-    <!-- 顶栏：昵称 + 主题切换 + 登出（触控目标 ≥44px） -->
+    <!-- 顶栏：昵称 + 主题切换 + 共享设备返回家长 / 独立设备登出（触控目标 ≥44px） -->
     <header class="navbar min-h-14 bg-base-100 px-3 pt-[env(safe-area-inset-top)]">
       <div class="flex-1 truncate text-lg font-semibold">{{ me?.displayName }}</div>
       <div class="flex items-center gap-1">
         <ThemeToggle />
         <button
+          v-if="me?.canReturnToParent"
+          type="button"
+          class="btn btn-soft btn-sm min-h-10 gap-1.5 rounded-full px-3"
+          @click="showExitDialog = true"
+        >
+          <BaseIcon name="lock" class="size-4" />
+          <span>{{ hasSiblings ? '切换 / 家长' : '返回家长' }}</span>
+        </button>
+        <button
+          v-else
           type="button"
           class="btn btn-ghost max-lg:btn-circle min-h-11 min-w-11 gap-2"
           aria-label="退出登录"
@@ -66,7 +90,7 @@ async function doLogout() {
     >
       <RouterView v-slot="{ Component }">
         <Transition name="page" mode="out-in" appear>
-          <component :is="Component" />
+          <component :is="Component" :key="me?.id" />
         </Transition>
       </RouterView>
     </main>
@@ -96,5 +120,7 @@ async function doLogout() {
         </RouterLink>
       </div>
     </nav>
+
+    <ExitKidDialog v-if="showExitDialog" @close="showExitDialog = false" />
   </div>
 </template>

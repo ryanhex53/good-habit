@@ -293,17 +293,25 @@ func (s *Store) LoadPets(dbs *db.DBs, childID int64) error {
 func (s *Store) loadSessions(dbs *db.DBs) error {
 	now := time.Now().UnixMilli()
 	rows, err := dbs.Read.Query(
-		`SELECT s.token_hash, s.user_id, u.family_id, u.role, s.expires_at
-		 FROM sessions s JOIN users u ON u.id = s.user_id
-		 WHERE s.expires_at > ? AND u.active = 1`, now)
+		`SELECT s.token_hash, s.user_id, u.family_id, u.role, s.expires_at,
+		        s.owner_user_id, s.user_agent, s.created_at, s.last_seen_at
+		 FROM sessions s
+		 JOIN users u ON u.id = s.user_id
+		 LEFT JOIN users ou ON ou.id = s.owner_user_id
+		 WHERE s.expires_at > ? AND u.active = 1
+		   AND (s.owner_user_id = 0 OR ou.active = 1)`, now)
 	if err != nil {
 		return fmt.Errorf("查会话: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var sess Session
-		if err := rows.Scan(&sess.TokenHash, &sess.UserID, &sess.FamilyID, &sess.Role, &sess.ExpiresAt); err != nil {
+		if err := rows.Scan(&sess.TokenHash, &sess.UserID, &sess.FamilyID, &sess.Role, &sess.ExpiresAt,
+			&sess.OwnerUserID, &sess.UserAgent, &sess.CreatedAt, &sess.LastSeenAt); err != nil {
 			return fmt.Errorf("scan 会话: %w", err)
+		}
+		if sess.LastSeenAt == 0 {
+			sess.LastSeenAt = sess.CreatedAt
 		}
 		s.PutSession(sess)
 	}
@@ -312,11 +320,15 @@ func (s *Store) loadSessions(dbs *db.DBs) error {
 
 func (s *Store) loadFamily(dbs *db.DBs, familyID int64) error {
 	fc := &FamilyConfig{FamilyID: familyID}
+	var hasPIN int64
 	if err := dbs.Read.QueryRow(
-		"SELECT single_draw_cost, double_draw_cost, pet_adopt_cost, pet_feed_cost, pet_bath_cost, pet_treat_cost FROM families WHERE id=?", familyID,
-	).Scan(&fc.SingleCost, &fc.DoubleCost, &fc.PetAdoptCost, &fc.PetFeedCost, &fc.PetBathCost, &fc.PetTreatCost); err != nil {
+		`SELECT name, parent_pin_hash != '', single_draw_cost, double_draw_cost,
+		        pet_adopt_cost, pet_feed_cost, pet_bath_cost, pet_treat_cost
+		 FROM families WHERE id=?`, familyID,
+	).Scan(&fc.Name, &hasPIN, &fc.SingleCost, &fc.DoubleCost, &fc.PetAdoptCost, &fc.PetFeedCost, &fc.PetBathCost, &fc.PetTreatCost); err != nil {
 		return fmt.Errorf("查家庭 %d 定价: %w", familyID, err)
 	}
+	fc.HasParentPIN = hasPIN == 1
 
 	rows, err := dbs.Read.Query(
 		"SELECT id, title, points FROM reward_items WHERE family_id=? AND active=1 ORDER BY sort, id", familyID)

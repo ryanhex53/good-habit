@@ -90,11 +90,17 @@ func (s *server) chain(next http.Handler) http.Handler {
 				nowMs := time.Now().UnixMilli()
 				if sess.ExpiresAt < nowMs+29*24*3600*1000 {
 					sess.ExpiresAt = nowMs + 30*24*3600*1000
+					sess.LastSeenAt = nowMs
+					if sess.CreatedAt == 0 {
+						sess.CreatedAt = nowMs
+					}
 					s.deps.Store.PutSession(sess)
 					if s.deps.Enqueue != nil {
 						s.deps.Enqueue(ledger.SessionUpsertOp{
 							TokenHash: sess.TokenHash, UserID: sess.UserID,
-							ExpiresAt: sess.ExpiresAt, CreatedAt: nowMs,
+							ExpiresAt: sess.ExpiresAt, CreatedAt: sess.CreatedAt,
+							OwnerUserID: sess.OwnerUserID, UserAgent: sess.UserAgent,
+							LastSeenAt: nowMs,
 						})
 					}
 				}

@@ -40,4 +40,21 @@ func TestData(t *testing.T) {
 			t.Errorf("奖品 %q emoji = %q, want %v", pz.Name, pz.Emoji, wantPrizes[pz.Name])
 		}
 	}
+
+	achs := Achievements()
+	if len(achs) != 8 {
+		t.Fatalf("默认成就数量 = %d, want 8", len(achs))
+	}
+	itemTitles := map[string]bool{}
+	for _, it := range items {
+		itemTitles[it.Title] = true
+	}
+	for _, a := range achs {
+		if a.Title == "" || a.ConditionValue <= 0 || a.RewardPoints <= 0 {
+			t.Errorf("成就字段不合法: %+v", a)
+		}
+		if a.ConditionType == "item_count" && !itemTitles[a.RefRewardItemTitle] {
+			t.Errorf("成就 %q 引用的积分项 %q 不在默认列表", a.Title, a.RefRewardItemTitle)
+		}
+	}
 }

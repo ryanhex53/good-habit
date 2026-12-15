@@ -26,6 +26,7 @@ type EarnOp struct {
 	BalanceAfter int64 // 入队时在 child.mu 内算好的快照
 	Note         string
 	UserAgent    string
+	ActorUserID  int64
 	CreatedAt    int64 // Unix 毫秒
 }
 
@@ -38,6 +39,7 @@ type AdjustOp struct {
 	BalanceAfter int64
 	Note         string
 	UserAgent    string
+	ActorUserID  int64
 	CreatedAt    int64
 }
 
@@ -58,12 +60,15 @@ type DrawOp struct {
 	CreatedAt          int64
 }
 
-// SessionUpsertOp：会话写入（登录）。
+// SessionUpsertOp：会话写入（登录/切换/续期）。
 type SessionUpsertOp struct {
-	TokenHash  string
-	UserID     int64
-	ExpiresAt  int64
-	CreatedAt  int64
+	TokenHash   string
+	UserID      int64
+	ExpiresAt   int64
+	CreatedAt   int64
+	OwnerUserID int64
+	UserAgent   string
+	LastSeenAt  int64
 }
 
 // SessionDeleteOp：会话删除（登出）。
@@ -74,10 +79,10 @@ type SessionDeleteOp struct {
 func (o EarnOp) Apply(tx *sql.Tx) error {
 	// user_agent 列 NOT NULL：直接传字符串（空串即可），不能用 nullString
 	_, err := tx.Exec(
-		`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, ref_reward_item_id, note, user_agent, created_at)
-		 VALUES (?,?,?,?,?,'earn',?,?,?,?)`,
+		`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, ref_reward_item_id, note, user_agent, actor_user_id, created_at)
+		 VALUES (?,?,?,?,?,'earn',?,?,?,?,?)`,
 		o.UUID, o.FamilyID, o.ChildID, o.Delta, o.BalanceAfter,
-		nullInt64(o.RewardItemID), nullString(o.Note), o.UserAgent, o.CreatedAt,
+		nullInt64(o.RewardItemID), nullString(o.Note), o.UserAgent, o.ActorUserID, o.CreatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("earn 插入 ledger: %w", err)
@@ -87,9 +92,9 @@ func (o EarnOp) Apply(tx *sql.Tx) error {
 
 func (o AdjustOp) Apply(tx *sql.Tx) error {
 	_, err := tx.Exec(
-		`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, note, user_agent, created_at)
-		 VALUES (?,?,?,?,?,'adjust',?,?,?)`,
-		o.UUID, o.FamilyID, o.ChildID, o.Delta, o.BalanceAfter, nullString(o.Note), o.UserAgent, o.CreatedAt,
+		`INSERT INTO ledger (uuid, family_id, child_id, delta, balance_after, kind, note, user_agent, actor_user_id, created_at)
+		 VALUES (?,?,?,?,?,'adjust',?,?,?,?)`,
+		o.UUID, o.FamilyID, o.ChildID, o.Delta, o.BalanceAfter, nullString(o.Note), o.UserAgent, o.ActorUserID, o.CreatedAt,
 	)
 	if err != nil {
 		return fmt.Errorf("adjust 插入 ledger: %w", err)
@@ -123,10 +128,20 @@ func (o DrawOp) Apply(tx *sql.Tx) error {
 }
 
 func (o SessionUpsertOp) Apply(tx *sql.Tx) error {
+	lastSeen := o.LastSeenAt
+	if lastSeen == 0 {
+		lastSeen = o.CreatedAt
+	}
 	_, err := tx.Exec(
-		`INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?,?,?,?)
-		 ON CONFLICT(token_hash) DO UPDATE SET user_id=excluded.user_id, expires_at=excluded.expires_at`,
-		o.TokenHash, o.UserID, o.ExpiresAt, o.CreatedAt,
+		`INSERT INTO sessions (token_hash, user_id, expires_at, created_at, owner_user_id, user_agent, last_seen_at)
+		 VALUES (?,?,?,?,?,?,?)
+		 ON CONFLICT(token_hash) DO UPDATE SET
+		   user_id=excluded.user_id,
+		   expires_at=excluded.expires_at,
+		   owner_user_id=excluded.owner_user_id,
+		   user_agent=excluded.user_agent,
+		   last_seen_at=excluded.last_seen_at`,
+		o.TokenHash, o.UserID, o.ExpiresAt, o.CreatedAt, o.OwnerUserID, o.UserAgent, lastSeen,
 	)
 	if err != nil {
 		return fmt.Errorf("upsert session: %w", err)

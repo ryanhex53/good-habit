@@ -16,28 +16,31 @@ func TestBootstrapDefault(t *testing.T) {
 		t.Fatalf("bootstrap = %d %s", rr.Code, rr.Body.String())
 	}
 	var res struct {
-		ImportedItems  int64 `json:"importedItems"`
-		ImportedPrizes int64 `json:"importedPrizes"`
+		ImportedItems        int64 `json:"importedItems"`
+		ImportedPrizes       int64 `json:"importedPrizes"`
+		ImportedAchievements int64 `json:"importedAchievements"`
 	}
 	json.Unmarshal(rr.Body.Bytes(), &res)
-	if res.ImportedItems != 11 || res.ImportedPrizes != 3 {
-		t.Errorf("导入数 = %d/%d, want 11/3", res.ImportedItems, res.ImportedPrizes)
+	if res.ImportedItems != 11 || res.ImportedPrizes != 3 || res.ImportedAchievements != 8 {
+		t.Errorf("导入数 = %d/%d/%d, want 11/3/8", res.ImportedItems, res.ImportedPrizes, res.ImportedAchievements)
 	}
 
-	var ni, np int64
+	var ni, np, na int64
 	deps.DBs.Read.QueryRow(
 		"SELECT COUNT(*) FROM reward_items WHERE family_id=?", p.FamilyID).Scan(&ni)
 	deps.DBs.Read.QueryRow(
 		"SELECT COUNT(*) FROM prizes WHERE family_id=?", p.FamilyID).Scan(&np)
-	if ni != 11 || np != 3 {
-		t.Errorf("DB 行数 = %d/%d, want 11/3", ni, np)
+	deps.DBs.Read.QueryRow(
+		"SELECT COUNT(*) FROM achievements WHERE family_id=?", p.FamilyID).Scan(&na)
+	if ni != 11 || np != 3 || na != 8 {
+		t.Errorf("DB 行数 = %d/%d/%d, want 11/3/8", ni, np, na)
 	}
 
-	// 快照同步（11 项 3 奖、默认定价 5/7）
+	// 快照同步（11 项 3 奖 8 成就、默认定价 5/7）
 	fc := deps.Store.Family(p.FamilyID)
-	if fc == nil || len(fc.Items) != 11 || len(fc.Prizes) != 3 || fc.SingleCost != 5 || fc.DoubleCost != 7 {
-		t.Errorf("快照不符: items=%d prizes=%d costs=%d/%d",
-			len(fc.Items), len(fc.Prizes), fc.SingleCost, fc.DoubleCost)
+	if fc == nil || len(fc.Items) != 11 || len(fc.Prizes) != 3 || len(fc.Achievements) != 8 || fc.SingleCost != 5 || fc.DoubleCost != 7 {
+		t.Errorf("快照不符: items=%d prizes=%d achs=%d costs=%d/%d",
+			len(fc.Items), len(fc.Prizes), len(fc.Achievements), fc.SingleCost, fc.DoubleCost)
 	}
 
 	// 二次导入 → 409

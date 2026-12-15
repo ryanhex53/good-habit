@@ -5,6 +5,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/', redirect: '/login' },
   { path: '/login', component: () => import('./views/LoginView.vue') },
   { path: '/register', component: () => import('./views/RegisterView.vue') },
+  { path: '/join', component: () => import('./views/JoinChildView.vue') },
   {
     path: '/kid',
     component: () => import('./layouts/KidLayout.vue'),
@@ -31,6 +32,7 @@ const routes: RouteRecordRaw[] = [
       { path: 'prizes', component: () => import('./views/parent/PrizesView.vue') },
       { path: 'draws', component: () => import('./views/parent/DrawsView.vue') },
       { path: 'bills', component: () => import('./views/parent/BillsView.vue') },
+      { path: 'family', component: () => import('./views/parent/FamilyView.vue') },
     ],
   },
 ]
@@ -45,6 +47,11 @@ router.beforeEach(async (to) => {
   const { me, refresh } = useSession()
   if (me.value === null) {
     await refresh()
+  }
+
+  // 扫码绑定页：公开访问，已登录时留在页面内由用户确认是否覆盖当前登录
+  if (to.path === '/join') {
+    return true
   }
 
   // 登录/注册页：已登录则跳自己首页

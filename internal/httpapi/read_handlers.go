@@ -191,6 +191,7 @@ type ledgerRow struct {
 	Note         string `json:"note"`
 	PetAction    string `json:"petAction"` // 宠物动作 adopt/feed/bath/treat；其余行为空串
 	ChildName    string `json:"childName"` // 家长端「全部孩子」视图里标注是哪个孩子
+	ActorName    string `json:"actorName"` // 登记/调整操作人称呼（历史行为空串）
 	Device       string `json:"device"`    // 由 user_agent 解析出的短设备标签；原始 UA 不出 API
 }
 
@@ -252,7 +253,7 @@ func (s *server) handleLedger(w http.ResponseWriter, r *http.Request) {
 
 	q := `SELECT l.id, l.created_at, l.kind, l.delta, l.balance_after, COALESCE(l.note, ''),
 	       COALESCE(l.pet_action, ''), COALESCE(ri.title, ''), COALESCE(d.mode, ''), COALESCE(p.name, ''), COALESCE(u.display_name, ''),
-	       l.user_agent
+	       COALESCE(au.display_name, ''), l.user_agent
 	FROM ledger l
 	LEFT JOIN reward_items ri ON ri.id = l.ref_reward_item_id
 	LEFT JOIN draws d         ON d.id  = l.ref_draw_id
@@ -260,6 +261,7 @@ func (s *server) handleLedger(w http.ResponseWriter, r *http.Request) {
 	                                         WHEN d.picked=1    THEN d.prize1_id
 	                                         ELSE d.prize0_id END
 	LEFT JOIN users u         ON u.id = l.child_id
+	LEFT JOIN users au        ON au.id = l.actor_user_id
 	WHERE l.family_id = ? AND (? = 0 OR l.child_id = ?) AND (? = 0 OR l.id < ?) AND (? = '' OR l.kind = ?)
 	ORDER BY l.id DESC LIMIT ?`
 	rows, err := s.deps.DBs.Read.Query(q, sess.FamilyID, childID, childID, before, before, kind, kind, limit+1)
@@ -273,7 +275,7 @@ func (s *server) handleLedger(w http.ResponseWriter, r *http.Request) {
 		var v ledgerRow
 		var ua string
 		if err := rows.Scan(&v.ID, &v.CreatedAt, &v.Kind, &v.Delta, &v.BalanceAfter,
-			&v.Note, &v.PetAction, &v.ItemTitle, &v.Mode, &v.PrizeName, &v.ChildName, &ua); err != nil {
+			&v.Note, &v.PetAction, &v.ItemTitle, &v.Mode, &v.PrizeName, &v.ChildName, &v.ActorName, &ua); err != nil {
 			writeInternal(w, r, err, "读账单失败")
 			return
 		}

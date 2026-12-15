@@ -39,8 +39,8 @@ func TestMigrateIdempotent(t *testing.T) {
 	if err := dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil {
 		t.Fatalf("查 schema_migrations: %v", err)
 	}
-	if n != 6 {
-		t.Errorf("schema_migrations 行数 = %d, want 6", n)
+	if n != 7 {
+		t.Errorf("schema_migrations 行数 = %d, want 7", n)
 	}
 }
 
@@ -59,8 +59,8 @@ func TestMigrateFromV1(t *testing.T) {
 	}
 	var n int64
 	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 6 {
-		t.Errorf("schema_migrations 行数 = %d, want 6", n)
+	if n != 7 {
+		t.Errorf("schema_migrations 行数 = %d, want 7", n)
 	}
 	var name string
 	if err := dbs.Read.QueryRow(
@@ -112,8 +112,8 @@ func TestMigrateFromV2AddsUserAgent(t *testing.T) {
 	}
 	var n int64
 	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 6 {
-		t.Errorf("schema_migrations 行数 = %d, want 6", n)
+	if n != 7 {
+		t.Errorf("schema_migrations 行数 = %d, want 7", n)
 	}
 	var typ string
 	var notnull int
@@ -192,8 +192,8 @@ func TestMigrateFromV3PreservesLedger(t *testing.T) {
 	if err := dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n); err != nil {
 		t.Fatalf("查 schema_migrations: %v", err)
 	}
-	if n != 6 {
-		t.Errorf("schema_migrations 行数 = %d, want 6", n)
+	if n != 7 {
+		t.Errorf("schema_migrations 行数 = %d, want 7", n)
 	}
 
 	// 旧行逐列核对：迁移只重建表，不改写历史
@@ -311,8 +311,8 @@ func TestMigrateFromV4PreservesLedger(t *testing.T) {
 	}
 	var n int64
 	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 6 {
-		t.Errorf("schema_migrations 行数 = %d, want 6", n)
+	if n != 7 {
+		t.Errorf("schema_migrations 行数 = %d, want 7", n)
 	}
 	var uuid, kind, petAct, note, ua string
 	var refAch sql.NullInt64
@@ -409,8 +409,8 @@ func TestMigrateFromV5PreservesAchievements(t *testing.T) {
 	}
 	var n int64
 	dbs.Read.QueryRow("SELECT COUNT(*) FROM schema_migrations").Scan(&n)
-	if n != 6 {
-		t.Errorf("schema_migrations 行数 = %d, want 6", n)
+	if n != 7 {
+		t.Errorf("schema_migrations 行数 = %d, want 7", n)
 	}
 
 	type achRow struct {

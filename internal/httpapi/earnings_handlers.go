@@ -72,7 +72,7 @@ func (s *server) handleEarning(w http.ResponseWriter, r *http.Request) {
 		return ledger.EarnOp{
 			UUID: uuid, FamilyID: sess.FamilyID, ChildID: body.ChildID,
 			RewardItemID: itemID, Delta: item.Points, BalanceAfter: balanceAfter,
-			Note: note, UserAgent: ua, CreatedAt: time.Now().UnixMilli(),
+			Note: note, UserAgent: ua, ActorUserID: sess.UserID, CreatedAt: time.Now().UnixMilli(),
 		}
 	})
 	if apiErr != nil {
@@ -120,7 +120,7 @@ func (s *server) handleAdjustment(w http.ResponseWriter, r *http.Request) {
 		return ledger.AdjustOp{
 			UUID: uuid, FamilyID: sess.FamilyID, ChildID: body.ChildID,
 			Delta: delta, BalanceAfter: balanceAfter,
-			Note: note, UserAgent: ua, CreatedAt: time.Now().UnixMilli(),
+			Note: note, UserAgent: ua, ActorUserID: sess.UserID, CreatedAt: time.Now().UnixMilli(),
 		}
 	})
 	if apiErr != nil {

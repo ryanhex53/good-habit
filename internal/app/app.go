@@ -143,7 +143,9 @@ func ResetPassword(dbs *db.DBs, username, newPw string) error {
 			return fmt.Errorf("用户 %q 不存在", username)
 		}
 		_, err = tx.Exec(
-			"DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE username=?)", uname)
+			`DELETE FROM sessions
+			 WHERE user_id IN (SELECT id FROM users WHERE username=?)
+			    OR owner_user_id IN (SELECT id FROM users WHERE username=?)`, uname, uname)
 		return err
 	})
 }

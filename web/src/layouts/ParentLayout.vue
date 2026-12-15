@@ -24,6 +24,7 @@ const groups = [
       { to: '/parent/items', label: '积分项', icon: 'check' },
       { to: '/parent/achievements', label: '成就', icon: 'trophy' },
       { to: '/parent/prizes', label: '奖品与定价', icon: 'gift' },
+      { to: '/parent/family', label: '家庭与账号', icon: 'settings' },
     ],
   },
   {
@@ -98,7 +99,7 @@ async function doLogout() {
         </span>
         <div class="min-w-0">
           <div class="text-title">好习惯</div>
-          <div class="text-xs text-base-content/55">家长端</div>
+          <div class="truncate text-xs text-base-content/55">{{ me?.familyName || '家长端' }}</div>
         </div>
       </div>
 

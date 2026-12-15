@@ -4,6 +4,7 @@
 package store
 
 import (
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -55,6 +56,8 @@ type Achievement struct {
 // FamilyConfig 是一个家庭的完整热配置副本：读无锁、写整体替换。
 type FamilyConfig struct {
 	FamilyID     int64
+	Name         string
+	HasParentPIN bool
 	Items        []RewardItem
 	Prizes       []Prize
 	Achievements []Achievement // 本家庭全部成就（含停用），按 id 升序
@@ -66,13 +69,18 @@ type FamilyConfig struct {
 
 // Session 是内存会话。TokenHash 是持久身份（DB 主键）；
 // Token 仅在 auth 建会话时随返回值带给 handler 写 cookie，不入库、不驻留。
+// UserID/Role 始终表示当前生效身份与角色；共享设备切入孩子模式时 OwnerUserID 记录所属家长。
 type Session struct {
-	TokenHash string
-	UserID    int64
-	FamilyID  int64
-	Role      string // "parent" | "child"
-	ExpiresAt int64
-	Token     string // 传递用：仅 establishSession 返回时非空
+	TokenHash   string
+	UserID      int64
+	FamilyID    int64
+	Role        string // "parent" | "child"
+	ExpiresAt   int64
+	OwnerUserID int64  // >0 表示共享设备降权孩子模式
+	UserAgent   string
+	CreatedAt   int64
+	LastSeenAt  int64
+	Token       string // 传递用：仅 establishSession 返回时非空
 }
 
 // ChildAcct 是一个孩子账户的热状态。Balance/PendingUUID/Unfulfilled
@@ -180,6 +188,7 @@ func (s *Store) GetSession(tokenHash string) (Session, bool) {
 func (s *Store) DeleteSession(tokenHash string) { s.sessions.Delete(tokenHash) }
 
 // DeleteSessionsForUser 删除某用户的全部内存会话（停用账号时调用）。
+// 若某共享设备正处于该孩子模式下，也一并清理，防止孩子端停用后发生越权。
 func (s *Store) DeleteSessionsForUser(userID int64) {
 	s.sessions.Range(func(k, v any) bool {
 		if sess, ok := v.(Session); ok && sess.UserID == userID {
@@ -187,6 +196,57 @@ func (s *Store) DeleteSessionsForUser(userID int64) {
 		}
 		return true
 	})
+}
+
+// DeleteSessionsForOwner 删除属于该持有者（本人或共享设备降权态）的全部会话。
+func (s *Store) DeleteSessionsForOwner(ownerUserID int64) {
+	s.sessions.Range(func(k, v any) bool {
+		if sess, ok := v.(Session); ok && (sess.UserID == ownerUserID || sess.OwnerUserID == ownerUserID) {
+			s.sessions.Delete(k)
+		}
+		return true
+	})
+}
+
+// DeleteOtherSessionsForOwner 踢出除当前令牌外属于该持有者的其他全部设备会话。
+func (s *Store) DeleteOtherSessionsForOwner(ownerUserID int64, keepTokenHash string) {
+	s.sessions.Range(func(k, v any) bool {
+		if sess, ok := v.(Session); ok &&
+			(sess.UserID == ownerUserID || sess.OwnerUserID == ownerUserID) &&
+			sess.TokenHash != keepTokenHash {
+			s.sessions.Delete(k)
+		}
+		return true
+	})
+}
+
+// SessionsForFamily 返回本家庭未过期的全部活跃内存会话。
+func (s *Store) SessionsForFamily(familyID int64, nowMs int64) []Session {
+	var list []Session
+	s.sessions.Range(func(_, v any) bool {
+		if sess, ok := v.(Session); ok && sess.FamilyID == familyID && sess.ExpiresAt > nowMs {
+			list = append(list, sess)
+		}
+		return true
+	})
+	return list
+}
+
+// DeleteSessionByPrefix 校验 16 位哈希前缀并归属本家庭后删除内存会话，返回完整 TokenHash。
+func (s *Store) DeleteSessionByPrefix(familyID int64, idPrefix string) (string, bool) {
+	if len(idPrefix) != 16 {
+		return "", false
+	}
+	var matched string
+	s.sessions.Range(func(k, v any) bool {
+		if sess, ok := v.(Session); ok && sess.FamilyID == familyID && strings.HasPrefix(sess.TokenHash, idPrefix) {
+			matched = sess.TokenHash
+			s.sessions.Delete(k)
+			return false
+		}
+		return true
+	})
+	return matched, matched != ""
 }
 
 // BumpEarnsToday 给家庭当日得分笔数 +1。

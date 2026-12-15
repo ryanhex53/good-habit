@@ -31,7 +31,9 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
     // 注意：已在 /login、/register 等公开页时绝不能再跳——否则页面上
     // 路由守卫的 /api/me 探测 401 会把自己重定向到自己，造成整页刷新死循环。
     const onPublicPage =
-      location.pathname.startsWith('/login') || location.pathname.startsWith('/register')
+      location.pathname.startsWith('/login') ||
+      location.pathname.startsWith('/register') ||
+      location.pathname.startsWith('/join')
     if (res.status === 401 && !path.startsWith('/api/auth/') && !onPublicPage) {
       location.href = '/login'
     }
@@ -75,6 +77,16 @@ export function errMsg(e: unknown): string {
       invalid_condition: '达成条件的字段不匹配',
       invalid_species: '物种不合法',
       condition_locked: '达成条件创建后不能修改，请新建一个成就',
+      invalid_code: '配对码无效或已过期',
+      pair_locked: '配对码试错次数太多，请 10 分钟后再试',
+      invalid_invite: '邀请码无效或已过期',
+      bad_pin: '家长 PIN 码不对',
+      pin_required: '请输入家长 PIN 码',
+      pin_locked: 'PIN 输错次数太多，请 10 分钟后再试',
+      invalid_pin: '家长 PIN 需为 4–6 位纯数字',
+      wrong_password: '原密码不对',
+      cannot_switch: '当前设备无法切换模式',
+      cannot_revoke_current: '不能在此处下线当前设备，请使用退出登录',
     }
     return map[e.code] ?? e.message
   }
