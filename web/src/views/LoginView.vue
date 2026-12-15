@@ -6,6 +6,7 @@ import { useSession } from '../session'
 import { homeOf } from '../router'
 import BaseIcon from '../components/ui/BaseIcon.vue'
 import FormField from '../components/ui/FormField.vue'
+import InstallButton from '../components/ui/InstallButton.vue'
 
 const router = useRouter()
 const { me, refresh } = useSession()
@@ -57,6 +58,8 @@ async function submit() {
       class="pointer-events-none absolute -top-24 -right-24 size-96 rounded-full bg-primary/10 blur-3xl"
       aria-hidden="true"
     ></div>
+
+    <InstallButton class="absolute right-3 top-[calc(env(safe-area-inset-top)+0.75rem)]" />
 
     <div class="card relative w-full max-w-sm bg-base-100 shadow-overlay">
       <div class="card-body gap-4">

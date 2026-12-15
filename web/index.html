@@ -28,6 +28,13 @@
         } catch (e) {}
       })()
     </script>
+    <script>
+      // 尽早捕获安装事件（可能早于应用挂载），交给 useInstall.ts 接管
+      window.addEventListener('beforeinstallprompt', function (e) {
+        e.preventDefault()
+        window.__ghInstallPrompt = e
+      })
+    </script>
     <title>好习惯</title>
   </head>
   <body>

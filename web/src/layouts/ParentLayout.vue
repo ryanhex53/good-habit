@@ -3,6 +3,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '../session'
 import BaseIcon from '../components/ui/BaseIcon.vue'
 import ThemeToggle from '../components/ui/ThemeToggle.vue'
+import InstallButton from '../components/ui/InstallButton.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -62,6 +63,7 @@ async function doLogout() {
       <span class="min-w-0 flex-1 truncate text-sm text-base-content/60">
         {{ me?.displayName }}
       </span>
+      <InstallButton />
       <ThemeToggle />
       <button
         type="button"
@@ -126,6 +128,8 @@ async function doLogout() {
           </ul>
         </template>
       </nav>
+
+      <InstallButton variant="text" class="mt-2" />
 
       <div class="mt-4 flex items-center justify-between gap-2 border-t border-base-300 pt-3">
         <span class="min-w-0 truncate text-sm text-base-content/60">{{ me?.displayName }}</span>

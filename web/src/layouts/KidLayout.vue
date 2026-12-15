@@ -5,6 +5,7 @@ import { useSession } from '../session'
 import { useDialogs } from '../composables/useDialogs'
 import BaseIcon from '../components/ui/BaseIcon.vue'
 import ThemeToggle from '../components/ui/ThemeToggle.vue'
+import InstallButton from '../components/ui/InstallButton.vue'
 import ExitKidDialog from '../components/ExitKidDialog.vue'
 
 const router = useRouter()
@@ -45,6 +46,7 @@ async function doLogout() {
     <header class="navbar min-h-14 bg-base-100 px-3 pt-[env(safe-area-inset-top)]">
       <div class="flex-1 truncate text-lg font-semibold">{{ me?.displayName }}</div>
       <div class="flex items-center gap-1">
+        <InstallButton />
         <ThemeToggle />
         <button
           v-if="me?.canReturnToParent"
